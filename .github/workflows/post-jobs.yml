@@ -2,7 +2,7 @@ name: Post jobs to Discord
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # every 15 minutes, so new jobs show up soon after they drop
+    - cron: "7,22,37,52 * * * *"   # every 15 minutes (off the hour, when GitHub is less busy)
   workflow_dispatch:          # "Run workflow" button
     inputs:
       reset:
