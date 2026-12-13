@@ -55,7 +55,7 @@ Only US jobs are posted (in-person anywhere in the US, or US-remote). NJ / NYC i
 
 ## Cost: $0
 
-- Runs on **GitHub Actions** every 15 minutes (free).
+- Runs on **GitHub Actions** every 15 minutes (each run queues the next one, since GitHub's own timer is unreliable) (free).
 - The website is hosted free on **GitHub Pages**.
 - AI summaries use **Google Gemini's free tier**. Make a key at https://aistudio.google.com/apikey, then run `gh secret set GEMINI_API_KEY --repo abayate/nextgen-job-board` and paste it when asked. That's about 20 summaries per run. Without a key, posts get a plain excerpt from the posting instead.
 - Optional: an `ANTHROPIC_API_KEY` secret uses Claude instead (paid, a few dollars a month).

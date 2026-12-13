@@ -18,6 +18,7 @@ permissions:
   contents: write   # save state.json (which jobs were already posted)
   pages: write      # publish the job board website
   id-token: write
+  actions: write    # lets each run queue the next one
 
 concurrency:
   group: job-board
@@ -67,3 +68,19 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+
+  # GitHub's cron is unreliable, so each run queues the next one ~15 minutes after it started.
+  next:
+    needs: [post, website]
+    if: ${{ always() && !inputs.verify && !inputs.reset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Wait, then start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED: ${{ github.run_started_at }}
+        run: |
+          wait=$(( $(date -d "$STARTED" +%s) + 900 - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
+          gh workflow run post-jobs.yml --repo "$GITHUB_REPOSITORY" --ref main
