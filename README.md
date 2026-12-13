@@ -46,7 +46,7 @@ Only US jobs are posted (in-person anywhere in the US, or US-remote). NJ / NYC i
 
 ## One-time setup
 
-### 1. Discord: make the channels
+### 1. Discord: make the channels (done 2026-12-13)
 1. Create a category **CAREERS** with three **Forum** channels: `internships`, `new-grad`, `phd-research`.
 2. Category permissions for `@everyone`: allow View Channel and **Send Messages in Posts** (students can reply "applied!" or ask questions), and deny **Create Posts** (only the bot posts jobs). Sync the three channels to the category.
 3. In each forum's settings, set Default Sort Order to **Creation Time** and the layout to **List**.
@@ -57,6 +57,7 @@ Only US jobs are posted (in-person anywhere in the US, or US-remote). NJ / NYC i
 2. **Bot** tab → **Reset Token** → copy it. Keep it secret: anyone who has it controls the bot.
 3. **OAuth2 → URL Generator**: scope `bot`; permissions: View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Embed Links, Manage Channels, Manage Threads. Open the generated URL and add the bot to the NextGen server.
    (Manage Channels lets the bot create the tags; Manage Threads lets it lock closed jobs. To keep its access tight, grant both only on the CAREERS category.)
+4. **Let the bot post in CAREERS.** The category denies Create Posts to `@everyone`, and that deny applies to the bot too. Right-click 💼 CAREERS → Edit Category → Permissions → **+** → pick the bot's role (`NextGen Job Board`) → allow **Send Messages and Create Posts**, **Manage Channels**, and **Manage Threads** → Save.
 
 ### 3. GitHub: host it
 ```powershell
