@@ -132,7 +132,8 @@ def load_yc():
             continue
         out[norm(c.get("name"))] = {
             "top": bool(c.get("top_company")),
-            "logo": c.get("small_logo_thumb_url"),
+            "logo": c["small_logo_thumb_url"] if str(c.get("small_logo_thumb_url") or "").startswith("https://")
+                    and "missing" not in str(c.get("small_logo_thumb_url")) else None,
             "site": c.get("website"),
             "batch": c.get("batch"),
         }
