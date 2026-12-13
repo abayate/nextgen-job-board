@@ -52,6 +52,9 @@ FIRST_RUN_LOOKBACK_DAYS = 2   # first run (or reset): only post listings from th
 MAX_AGE_DAYS = 7              # never post anything older than this
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "40"))
 AI_MAX_PER_RUN = int(os.environ.get("AI_MAX_PER_RUN", "20"))
+BACKFILL_MIN_PER_TAG = 3     # keep at least this many posts under every tag...
+BACKFILL_MAX_AGE_DAYS = 60   # ...using still-open listings up to this old
+BACKFILL_PER_RUN = 20
 TRACK_DAYS = 45               # how long to watch a post for "closed" updates
 
 # ------------------------------------------------------------------ channels + tags
@@ -186,6 +189,22 @@ def load_listings():
     return out
 
 
+FIELD_RULES = [  # used only when the source list gives no category
+    ("Quant", r"\bquant|trad(er|ing)\b|\bhedging\b"),
+    ("AI/ML/Data", r"machine learning|\bML\b|\bAI\b|\bdata\b|analytics|scientist|\bGIS\b"),
+    ("Hardware", r"hardware|electrical|embedded|firmware|\bASIC\b|\bFPGA\b|circuit|silicon|photonic|\bRF\b"),
+    ("Product", r"product manag|\bPM\b intern"),
+    ("Software", r"software|developer|\bSWE\b|full[- ]stack|back[- ]?end|front[- ]?end|devops|\bsystems? engineer|linux|cloud|\bIT\b|technology"),
+]
+
+
+def field_from_title(title):
+    for cat, rx in FIELD_RULES:
+        if re.search(rx, title, re.I):
+            return cat
+    return None
+
+
 def classify(x, yc):
     """Attach channel, tier, logo, field and location flags to a listing."""
     degrees = x.get("degrees") or []
@@ -199,6 +218,8 @@ def classify(x, yc):
             logo = y.get("logo") or logo
     x["tier"], x["logo"] = tier, logo
     x["cyber"] = bool(CYBER_RE.search(x["title"]))
+    if not CATEGORY_TAG.get(x.get("category")):
+        x["category"] = field_from_title(x["title"])
     x["field"] = "Cybersecurity" if x["cyber"] else CATEGORY_TAG.get(x.get("category"))
     locs = " ".join(x.get("locations") or [])
     x["local"] = bool(LOCAL_RE.search(locs))
@@ -415,7 +436,7 @@ class Discord:
         found = []
         for t in self.call("GET", f"/guilds/{guild_id}/threads/active").get("threads", []):
             if t.get("parent_id") in channel_ids and t.get("owner_id") == me:
-                found.append(t["id"])
+                found.append(t)
         for cid in channel_ids:
             before = None
             while True:
@@ -423,11 +444,11 @@ class Discord:
                 page = self.call("GET", q)
                 for t in page.get("threads", []):
                     if t.get("owner_id") == me:
-                        found.append(t["id"])
+                        found.append(t)
                 if not page.get("has_more") or not page.get("threads"):
                     break
                 before = page["threads"][-1]["thread_metadata"]["archive_timestamp"]
-        return list(dict.fromkeys(found))
+        return list({t["id"]: t for t in found}.values())
 
 
 # --------------------------------------------------------------------------- site
@@ -467,7 +488,21 @@ def verify():
     state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
     me = dc.call("GET", "/users/@me")["id"]
     channels = {c for c in (os.environ.get(v) for v in CHANNEL_ENV.values()) if c}
-    ids = dc.bot_threads(state.get("guild"), channels, me)
+    threads = dc.bot_threads(state.get("guild"), channels, me)
+    ids = [t["id"] for t in threads]
+    names = {}
+    for cid in channels:
+        ch = dc.call("GET", f"/channels/{cid}")
+        names[cid] = (ch["name"], {t["id"]: t["name"] for t in ch.get("available_tags", [])})
+    for cid, (cname, tagmap) in names.items():
+        mine = [t for t in threads if t.get("parent_id") == cid and not t["name"].startswith("📌")]
+        counts = {n: 0 for n in tagmap.values()}
+        for t in mine:
+            for tag in t.get("applied_tags", []):
+                if tag in tagmap:
+                    counts[tagmap[tag]] += 1
+        print(f"#{cname}: {len(mine)} job posts | " + ", ".join(f"{n} {c}" for n, c in counts.items()))
+    print()
     silent = loud = 0
     for tid in ids:
         m = dc.call("GET", f"/channels/{tid}/messages/{tid}")  # a forum post's first message has the post's id
@@ -505,7 +540,7 @@ def main():
                 ch, tag_ids[kind] = dc.ensure_tags(cid, CHANNEL_TAGS[kind])
                 guild_id = ch.get("guild_id")
         if reset:
-            ids = dc.bot_threads(guild_id, {c for c in channels.values() if c}, me)
+            ids = [t["id"] for t in dc.bot_threads(guild_id, {c for c in channels.values() if c}, me)]
             print(f"RESET: deleting {len(ids)} bot posts")
             for tid in ids:
                 try:
@@ -565,6 +600,41 @@ def main():
     if len(fresh) > MAX_POSTS_PER_RUN:
         print(f"{len(fresh)} new listings; posting the newest {MAX_POSTS_PER_RUN}, the rest next run")
         fresh = fresh[-MAX_POSTS_PER_RUN:]
+
+    # Backfill: make sure every tag has a few posts under it, using recent (<30 day) open listings.
+    def target(x):
+        return x["channel"] if (dry or channels.get(x["channel"])) else x["kind"]
+
+    have = {}
+    for lid, p in posted.items():
+        x = listings.get(lid)
+        if x and x.get("active") and not p.get("closed"):
+            for t in tags_for(x, target(x), (p.get("info") or {}).get("relocation")):
+                have[(target(x), t)] = have.get((target(x), t), 0) + 1
+    for x in fresh:
+        for t in tags_for(x, target(x), None):
+            have[(target(x), t)] = have.get((target(x), t), 0) + 1
+    taken = {x["id"] for x in fresh}
+    pool = sorted((x for x in listings.values()
+                   if x.get("active") and x["id"] not in posted and x["id"] not in taken and is_us_job(x)
+                   and now - x["date_posted"] < BACKFILL_MAX_AGE_DAYS * 86400),
+                  key=lambda x: -x["date_posted"])
+    pool_tags = [(x, target(x), tags_for(x, target(x), None)) for x in pool]
+    backfill = []
+    # Emptiest tags first, newest matching listing first.
+    wanted = sorted({(ch, t) for _, ch, tags in pool_tags for t in tags}, key=lambda k: have.get(k, 0))
+    for key in wanted:
+        for x, ch, tags in pool_tags:
+            if len(backfill) >= BACKFILL_PER_RUN or have.get(key, 0) >= BACKFILL_MIN_PER_TAG:
+                break
+            if ch == key[0] and key[1] in tags and x["id"] not in taken:
+                backfill.append(x)
+                taken.add(x["id"])
+                for t in tags:
+                    have[(ch, t)] = have.get((ch, t), 0) + 1
+    if backfill:
+        print(f"Backfilling {len(backfill)} older listings so every tag has posts")
+    fresh = sorted(backfill, key=lambda x: x["date_posted"]) + fresh  # newest jobs still land on top
 
     made, ai_left = 0, (AI_MAX_PER_RUN if ai_provider() else 0)
     for x in fresh:
