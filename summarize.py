@@ -28,7 +28,11 @@ Posting:
 def _post(url, headers, body):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+        raw = r.read().decode("utf-8", errors="replace")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise RuntimeError(f"non-JSON reply (HTTP {r.status}, {r.headers.get('Content-Type')}): {raw[:200]!r}") from None
 
 
 def _parse(raw):
@@ -55,7 +59,8 @@ def ai_summary(title, company, text):
         r = _post("https://models.github.ai/inference/chat/completions", {
             "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
             "Content-Type": "application/json",
-            "Accept": "application/json",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
         }, {"model": os.environ.get("GITHUB_MODEL", "openai/gpt-4.1-mini"), "max_tokens": 300,
             "temperature": 0.2, "messages": [{"role": "user", "content": prompt}]})
         return _parse(r["choices"][0]["message"]["content"])
