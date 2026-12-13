@@ -1,0 +1,94 @@
+# NextGen Cyber Job Board Bot
+
+Posts new **US** internships, new-grad roles and PhD/research roles into three Discord **forum channels**, one post per job, tagged so students can filter. Every post is sent **silently** (Discord's `@silent` flag), so nobody gets a ping or a phone notification.
+
+| Channel | What goes there | Volume |
+|---|---|---|
+| 🎓 `#internships` | Internships and co-ops (any title with "intern" or "co-op") | ~70/day |
+| 🚀 `#new-grad` | Full-time new-grad and entry-level roles | ~38/day |
+| 🔬 `#phd-research` | Roles that require a Master's or PhD (no Bachelor's) | ~8/day |
+
+Each job goes to exactly one channel. Cybersecurity jobs stay in whichever of these fits them and get the 🛡️ Cybersecurity tag.
+
+Each post shows:
+- **Title**: `Company | Job title`, linked to the application
+- **Short summary**: 2–3 plain-English sentences on what the job actually involves (written by AI from the real posting)
+- **💰 Pay · 📍 Location · ⏳ Duration · 🧳 Relocation** (duration on internships only; relocation says Offered, Not offered, or Not mentioned, based on the posting, including intern housing stipends)
+
+When a job closes, its post is renamed `[CLOSED]` and locked.
+
+## Where the jobs come from
+
+Only curated lists that check every listing, plus the employer's own posting:
+
+| Source | What it adds |
+|---|---|
+| [SimplifyJobs Summer 2027 Internships](https://github.com/SimplifyJobs/Summer2027-Internships) | The biggest verified internship list (~5k active) |
+| [SimplifyJobs New Grad Positions](https://github.com/SimplifyJobs/New-Grad-Positions) | New-grad / entry-level roles (~3k active) |
+| [CS Careers (vanshb03) Summer 2027 Internships](https://github.com/vanshb03/Summer2027-Internships) | A second community-verified list; catches roles Simplify misses |
+| [CS Careers (vanshb03) New Grad 2027](https://github.com/vanshb03/New-Grad-2027) | Same, for new grad |
+| The employer's posting itself (Greenhouse, Lever, Ashby, Workday, Oracle, SmartRecruiters, or any career page with standard job data) | The description used for the summary, plus pay and duration |
+
+Duplicates across lists get merged. Open job boards like Indeed and LinkedIn are left out on purpose: they're full of reposts and scams, and their terms don't allow scraping.
+
+## Forum tags (students filter by these)
+
+Every channel: 🛡️ Cybersecurity · 💻 Software · 🤖 AI/ML/Data · 🔌 Hardware · 📈 Quant · 🧭 Product · 🗽 NJ / NYC · 🏠 Remote · 🧳 Relocation (offered)
+Plus 🍂 Off-Season (fall/winter/spring) in `#internships`, and 🎓 Internship / 🚀 Full-time in `#phd-research`.
+
+Only US jobs are posted (in-person anywhere in the US, or US-remote). NJ / NYC is a shortcut for students who'd rather not move. The bot creates these tags itself the first time it runs.
+
+## Cost: $0
+
+- Runs on **GitHub Actions** every 4 hours (free).
+- AI summaries use **GitHub Models' free tier** through the workflow's built-in token. That's about 25 summaries per run, 150 a day. Any job past that limit gets a plain excerpt from the posting instead.
+- Optional: add an `ANTHROPIC_API_KEY` repo secret to use Claude for summaries instead (paid, roughly a few cents a day).
+
+## One-time setup
+
+### 1. Discord: make the channels
+1. Create a category **CAREERS** with three **Forum** channels: `internships`, `new-grad`, `phd-research`.
+2. Category permissions for `@everyone`: allow View Channel and **Send Messages in Posts** (students can reply "applied!" or ask questions), and deny **Create Posts** (only the bot posts jobs). Sync the three channels to the category.
+3. In each forum's settings, set Default Sort Order to **Creation Time** and the layout to **List**.
+4. Turn on Developer Mode (User Settings → Advanced), then right-click each channel → **Copy Channel ID**.
+
+### 2. Discord: make the bot
+1. Go to https://discord.com/developers/applications → **New Application** → name it `NextGen Job Board`.
+2. **Bot** tab → **Reset Token** → copy it. Keep it secret: anyone who has it controls the bot.
+3. **OAuth2 → URL Generator**: scope `bot`; permissions: View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Embed Links, Manage Channels, Manage Threads. Open the generated URL and add the bot to the NextGen server.
+   (Manage Channels lets the bot create the tags; Manage Threads lets it lock closed jobs. To keep its access tight, grant both only on the CAREERS category.)
+
+### 3. GitHub: host it
+```powershell
+gh repo create nextgen-job-board --public --source . --push
+```
+```powershell
+gh variable set DISCORD_CHANNEL_INTERNSHIPS --body "PASTE_INTERNSHIPS_ID"
+```
+```powershell
+gh variable set DISCORD_CHANNEL_NEW_GRAD --body "PASTE_NEW_GRAD_ID"
+```
+```powershell
+gh variable set DISCORD_CHANNEL_PHD --body "PASTE_PHD_ID"
+```
+```powershell
+gh secret set DISCORD_BOT_TOKEN
+```
+(The last command asks you to paste the token, so it never appears in your shell history.)
+
+Then go to **Actions → Post jobs to Discord → Run workflow** to do the first run. The first run only posts jobs from the last 2 days, so the channel doesn't get flooded.
+
+## Running it locally
+
+```powershell
+$env:DRY_RUN="1"; $env:MAX_POSTS_PER_RUN="5"; python jobbot.py
+```
+`DRY_RUN=1` prints the posts instead of sending them.
+
+## Tuning (in `jobbot.py`)
+- `MAX_POSTS_PER_RUN` (default 30): cap per run
+- `AI_MAX_PER_RUN` (default 25): AI summaries per run
+- `CYBER_RE` / `LOCAL_RE` / `RELO_YES`: what counts as Cybersecurity, NJ/NYC, or relocation offered
+- `is_us_job`: the US-only filter
+- `FEEDS`: add another list that uses the same `listings.json` format
+- Schedule: `cron` line in `.github/workflows/post-jobs.yml`
