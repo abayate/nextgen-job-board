@@ -19,6 +19,14 @@ Each Discord post shows:
 
 Each channel has a pinned, locked "📌 Start here" post that explains the tags and links to the website. When a job closes, its post is renamed `[CLOSED]` and locked.
 
+## Cyber only
+
+The board posts **cybersecurity roles only**. About 90% are security roles. The other ~10% are closely related IT and network roles (sysadmin, network engineering, IT support), and the bot caps those at 10%.
+- A job counts as cyber if its title says so (security, cyber, SOC, pen test, threat, IAM, GRC, …), or if it's a technical role at a security company.
+- **Sources:** the SimplifyJobs and CS Careers lists, plus the public job boards of ~40 security companies and defense contractors (Cloudflare, Okta, Zscaler, Wiz, Huntress, Dragos, GuidePoint, 1Password, Snyk, Booz Allen, Northrop Grumman, CACI, …). The company boards live in `sources.py`.
+- **Specialty tags:** 💠 General Cyber · 🛡️ SOC / Blue Team · 🗡️ Offensive / Red Team · 🧩 AppSec · 🔧 Security Engineering · 📋 GRC / Risk · 🔑 IAM · 🌐 Network / IT
+- To remove old posts that aren't cyber: Actions → Run workflow → tick **prune**.
+
 ## Company tiers
 
 These are curated in `companies.py`, so edit them freely:

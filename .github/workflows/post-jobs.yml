@@ -9,6 +9,10 @@ on:
         description: "Delete every post the bot made and repost from scratch"
         type: boolean
         default: false
+      prune:
+        description: "Delete the bot's posts that aren't cyber roles"
+        type: boolean
+        default: false
       verify:
         description: "Only check that every bot post is silent (posts nothing)"
         type: boolean
@@ -44,6 +48,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # optional, paid alternative
           RESET: ${{ inputs.reset && '1' || '' }}
           VERIFY: ${{ inputs.verify && '1' || '' }}
+          PRUNE: ${{ inputs.prune && '1' || '' }}
         run: python jobbot.py
       - name: Save state
         if: always()

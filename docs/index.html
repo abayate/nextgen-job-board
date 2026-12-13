@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NextGen Cyber Job Board</title>
-<meta name="description" content="Verified US internships, new-grad and PhD roles, filtered for Kean students. Updated every few hours.">
+<meta name="description" content="Verified US cybersecurity internships, new-grad and PhD roles for Kean students. Updated every 15 minutes.">
 <link rel="icon" href="logo.png">
 <style>
   :root {
@@ -84,7 +84,7 @@
       <img src="logo.png" alt="NextGen Cyber logo">
       <div>
         <h1>NextGen Cyber Job Board</h1>
-        <p>Verified US internships, new-grad and PhD roles · <span id="updated">loading…</span></p>
+        <p>Verified US cybersecurity internships, new-grad and PhD roles · <span id="updated">loading…</span></p>
       </div>
     </div>
     <div class="stats" id="stats"></div>
@@ -106,7 +106,7 @@
       </select>
     </div>
     <div class="row" id="tiers"><span class="label">Company</span></div>
-    <div class="row" id="fields"><span class="label">Field</span></div>
+    <div class="row" id="fields"><span class="label">Specialty</span></div>
     <div class="row" id="flags"><span class="label">Filters</span></div>
     <div class="letters" id="letters"></div>
   </div>
@@ -128,7 +128,7 @@ const TIERS = [
   ["Mag 7", "mag7"], ["Big Tech", "bigtech"], ["Top Cyber", "cyber"], ["Big 4", "big4"],
   ["Gov / Defense", "gov"], ["Top Startup", "topstart", "Top YC startup"], ["Startup", "start", "YC startup"],
 ];
-const FIELDS = ["Cybersecurity", "Software", "AI/ML/Data", "Hardware", "Quant", "Product"];
+const FIELDS = ["General Cyber", "SOC / Blue Team", "Offensive / Red Team", "AppSec", "Security Engineering", "GRC / Risk", "IAM", "Network / IT"];
 const FLAGS = [
   ["nj", "NJ / NYC", j => j.nj], ["rm", "Remote", j => j.rm], ["r", "Relocation offered", j => j.r === "Offered"],
   ["p", "Pay listed", j => j.ph], ["off", "Off-season internships", j => j.off], ["post", "Posted in Discord", j => j.post],
@@ -154,7 +154,7 @@ function chip(parent, label, set, key, count) {
 function matches(j) {
   if (state.kind && j.k !== state.kind) return false;
   if (state.tiers.size && !state.tiers.has(j.tier)) return false;
-  if (state.fields.size && !(state.fields.has(j.f) || (state.fields.has("Cybersecurity") && j.cy))) return false;
+  if (state.fields.size && !state.fields.has(j.f)) return false;
   for (const f of state.flags) { const fl = FLAGS.find(x => x[0] === f); if (!fl[2](j)) return false; }
   if (state.q) {
     const hay = (j.c + " " + j.t + " " + j.l).toLowerCase();
@@ -234,8 +234,8 @@ function render() {
 function stats() {
   const s = $("stats");
   const add = (n, label, fn) => { const b = el("button", "stat"); b.append(el("b", null, n.toLocaleString()), el("span", null, label)); b.onclick = fn; s.append(b); };
-  add(JOBS.length, "open US roles", () => { reset(); });
-  add(JOBS.filter(j => j.cy).length, "cybersecurity", () => { reset(); toggle("fields", "Cybersecurity"); });
+  add(JOBS.length, "open US cyber roles", () => { reset(); });
+  add(JOBS.filter(j => j.k === "Internship").length, "internships", () => { reset(); state.kind = "Internship"; document.querySelectorAll("#kind button").forEach(b => b.classList.toggle("on", b.dataset.v === "Internship")); render(); });
   add(JOBS.filter(j => j.nj).length, "in NJ / NYC", () => { reset(); toggle("flags", "nj"); });
   add(JOBS.filter(j => Date.now() / 1000 - j.d < 86400 * 3).length, "posted in the last 3 days", () => { reset(); state.sort = "new"; $("sort").value = "new"; render(); });
 }
@@ -258,7 +258,7 @@ fetch("jobs.json", { cache: "no-cache" }).then(r => r.json()).then(data => {
   $("updated").textContent = "updated " + ago(data.updated);
   const count = fn => JOBS.filter(fn).length;
   TIERS.forEach(([t, , label]) => chip($("tiers"), label || t, state.tiers, t, count(j => j.tier === t)));
-  FIELDS.forEach(f => chip($("fields"), f, state.fields, f, count(j => j.f === f || (f === "Cybersecurity" && j.cy))));
+  FIELDS.forEach(f => chip($("fields"), f, state.fields, f, count(j => j.f === f)));
   FLAGS.forEach(([k, label, fn]) => chip($("flags"), label, state.flags, k, count(fn)));
   stats();
   const p = new URLSearchParams(location.search);

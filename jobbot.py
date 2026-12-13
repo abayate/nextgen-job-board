@@ -30,6 +30,7 @@ from pathlib import Path
 
 from companies import load_yc, logo_url, norm, tier_of
 from enrich import clean_url, duration_from_text, fetch_details
+from sources import NOT_TECH, load_company_boards
 from summarize import ai_provider, ai_summary, plain_summary
 
 RAW = "https://raw.githubusercontent.com/{}/.github/scripts/listings.json"
@@ -49,7 +50,8 @@ SUPPRESS_NOTIFICATIONS = 1 << 12  # Discord "@silent" message flag
 PINNED = 1 << 1                    # forum post "pinned" flag
 
 FIRST_RUN_LOOKBACK_DAYS = 2   # first run (or reset): only post listings from the last 2 days
-MAX_AGE_DAYS = 7              # never post anything older than this
+MAX_AGE_DAYS = 30             # never post anything older than this (cyber roles are scarce, so look back a month)
+ADJACENT_SHARE = 0.10         # at most ~10% of posts may be IT / network roles; the rest are security roles
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "40"))
 AI_MAX_PER_RUN = int(os.environ.get("AI_MAX_PER_RUN", "20"))
 BACKFILL_MIN_PER_TAG = 3     # keep at least this many posts under every tag...
@@ -69,11 +71,13 @@ TAGS = {  # name -> emoji
     "Mag 7": "👑", "Big Tech": "🏢", "Top Cyber": "🔐", "Big 4": "📊", "Gov / Defense": "🏛️",
     "Top Startup": "⭐", "Startup": "🌱",
     "Internship": "🎓", "Full-time": "🚀",
-    "Cybersecurity": "🛡️", "Software": "💻", "AI/ML/Data": "🤖", "Hardware": "🔌", "Quant": "📈", "Product": "🧭",
+    "SOC / Blue Team": "🛡️", "Offensive / Red Team": "🗡️", "AppSec": "🧩", "Security Engineering": "🔧",
+    "GRC / Risk": "📋", "IAM": "🔑", "General Cyber": "💠", "Network / IT": "🌐",
     "NJ / NYC": "🗽", "Remote": "🏠", "Relocation": "🧳", "Off-Season": "🍂",
 }
 TIER_TAGS = ["Mag 7", "Big Tech", "Top Cyber", "Big 4", "Gov / Defense", "Top Startup", "Startup"]
-FIELD_TAGS = ["Cybersecurity", "Software", "AI/ML/Data", "Hardware", "Quant", "Product"]
+FIELD_TAGS = ["General Cyber", "SOC / Blue Team", "Offensive / Red Team", "AppSec", "Security Engineering",
+              "GRC / Risk", "IAM", "Network / IT"]
 _COMMON = TIER_TAGS + FIELD_TAGS + ["NJ / NYC", "Remote", "Relocation"]
 CHANNEL_TAGS = {  # order = order in Discord's tag bar; at most 20 per channel
     "Internship": _COMMON + ["Off-Season"],
@@ -81,12 +85,6 @@ CHANNEL_TAGS = {  # order = order in Discord's tag bar; at most 20 per channel
     "PhD": ["Internship", "Full-time"] + _COMMON,
 }
 
-CATEGORY_TAG = {
-    "Software": "Software", "Software Engineering": "Software",
-    "AI/ML/Data": "AI/ML/Data", "Data Science, AI & Machine Learning": "AI/ML/Data",
-    "Hardware": "Hardware", "Quant": "Quant",
-    "Product": "Product", "Product Management": "Product",
-}
 COLOR = {  # embed stripe
     "Mag 7": 0x8B5CF6, "Top Cyber": 0xEF4444, "Big 4": 0x0EA5E9, "Big Tech": 0x6366F1,
     "Gov / Defense": 0x64748B, "Top Startup": 0xF59E0B, "Startup": 0x10B981,
@@ -98,10 +96,29 @@ TIER_LABEL = {
 }
 
 CYBER_RE = re.compile(
-    r"\bsecurity\b|cyber|penetration|pen ?test|red team|blue team|\bSOC\b(?! design| verification)"
-    r"|threat|incident response|forensic|malware|vulnerab|\bIAM\b|identity (&|and) access|\bGRC\b|appsec|infosec",
+    r"\bsecurity\b(?! guard| officer)|cyber|infosec|penetration|pen ?test|red team|blue team|purple team"
+    r"|incident response|threat|forensic|malware|vulnerab|identity (?:&|and) access|\bGRC\b|appsec|devsecops"
+    r"|zero trust|detection engineer|information assurance|\bCISO\b|\bSIEM\b|exploit|reverse engineer"
+    r"|background investigator|counterintelligence",
     re.I,
 )
+CYBER_CASE_RE = re.compile(r"\bSOC\b|\bIAM\b|\bISSO\b|\bISSE\b")  # case-sensitive: "SoC" is a chip
+CHIP_RE = re.compile(r"design|verification|silicon|\bRTL\b|\bASIC\b|physical|\bDV\b|wireless|validation|architect"
+                     r"|modeling|firmware|hardware|\bIP\b|power|interconnect|\bCPU\b|\bGPU\b", re.I)
+ADJACENT_RE = re.compile(
+    r"\bnetwork (?:engineer|admin|operations|technician|analyst|intern)|system(?:s)? admin|sysadmin"
+    r"|\bIT (?:support|operations|infrastructure|intern|analyst|specialist|technician|engineer)|information technology"
+    r"|help ?desk|service desk|(?-i:\bNOC\b)", re.I)
+ADJACENT_NOT_RE = re.compile(r"data|software|application|development|developer|\bAI\b|artificial|machine learning|analytics"
+                             r"|business|product|digital|finance|\bERP\b|SAP|salesforce", re.I)
+SPECIALTY_RULES = [  # first match wins
+    ("Offensive / Red Team", r"penetration|pen ?test|red team|offensive|exploit|vulnerability research|reverse engineer|ethical hack|operator"),
+    ("SOC / Blue Team", r"\bSOC\b|security operations|incident response|threat|detection|blue team|forensic|malware|\bSIEM\b|monitoring|\bDFIR\b|cyber analyst|security analyst"),
+    ("AppSec", r"appsec|application security|product security|software security|secure code|devsecops|security software|software engineer"),
+    ("IAM", r"\bIAM\b|identity|access management|\bPAM\b"),
+    ("GRC / Risk", r"\bGRC\b|governance|compliance|risk|audit|privacy|assurance|policy|\bISSO\b|investigator|clearance|accreditation"),
+    ("Security Engineering", r"engineer|architect|developer|cloud|research"),
+]
 LOCAL_RE = re.compile(
     r"\bNJ\b|New Jersey|\bNY\b|New York|NYC|Newark|Jersey City|Hoboken|Princeton|Brooklyn|Manhattan", re.I)
 
@@ -189,20 +206,20 @@ def load_listings():
     return out
 
 
-FIELD_RULES = [  # used only when the source list gives no category
-    ("Quant", r"\bquant|trad(er|ing)\b|\bhedging\b"),
-    ("AI/ML/Data", r"machine learning|\bML\b|\bAI\b|\bdata\b|analytics|scientist|\bGIS\b"),
-    ("Hardware", r"hardware|electrical|embedded|firmware|\bASIC\b|\bFPGA\b|circuit|silicon|photonic|\bRF\b"),
-    ("Product", r"product manag|\bPM\b intern"),
-    ("Software", r"software|developer|\bSWE\b|full[- ]stack|back[- ]?end|front[- ]?end|devops|\bsystems? engineer|linux|cloud|\bIT\b|technology"),
-]
+def specialty_of(x):
+    if x.get("adjacent"):
+        return "Network / IT"
+    if not x.get("cyber"):
+        return None
+    for name, rx in SPECIALTY_RULES:
+        if re.search(rx, x["title"], re.I):
+            return name
+    return "General Cyber"
 
 
-def field_from_title(title):
-    for cat, rx in FIELD_RULES:
-        if re.search(rx, title, re.I):
-            return cat
-    return None
+def in_scope(x):
+    """Only cybersecurity roles, plus a few closely related IT / network roles."""
+    return x.get("cyber") or x.get("adjacent")
 
 
 def classify(x, yc):
@@ -217,10 +234,12 @@ def classify(x, yc):
             tier = "Top Startup" if y["top"] else "Startup"
             logo = y.get("logo") or logo
     x["tier"], x["logo"] = tier, logo
-    x["cyber"] = bool(CYBER_RE.search(x["title"]))
-    if not CATEGORY_TAG.get(x.get("category")):
-        x["category"] = field_from_title(x["title"])
-    x["field"] = "Cybersecurity" if x["cyber"] else CATEGORY_TAG.get(x.get("category"))
+    title = x["title"]
+    x["cyber"] = bool(CYBER_RE.search(title) or (CYBER_CASE_RE.search(title) and not CHIP_RE.search(title))
+                      or ((x.get("cyber_company") or tier == "Top Cyber") and not NOT_TECH.search(title)))
+    x["adjacent"] = (not x["cyber"] and bool(ADJACENT_RE.search(title))
+                     and not ADJACENT_NOT_RE.search(title))
+    x["field"] = specialty_of(x)
     locs = " ".join(x.get("locations") or [])
     x["local"] = bool(LOCAL_RE.search(locs))
     x["remote"] = bool(re.search(r"remote", locs, re.I))
@@ -237,11 +256,8 @@ def tags_for(x, channel, relocation):
         tags.append("Internship" if x["kind"] == "Internship" else "Full-time")
     if x["tier"]:
         tags.append(x["tier"])
-    if x["cyber"]:
-        tags.append("Cybersecurity")
-    cat = CATEGORY_TAG.get(x.get("category"))
-    if cat and cat not in tags:
-        tags.append(cat)
+    if x.get("field"):
+        tags.append(x["field"])
     if x["local"]:
         tags.append("NJ / NYC")
     elif x["remote"]:
@@ -374,10 +390,11 @@ GUIDE = {
 
 def guide_message(channel):
     return (
-        f"**This channel lists US {GUIDE[channel]}, posted automatically and silently within about 15 minutes of going live.**\n\n"
+        f"**This channel lists US cybersecurity {GUIDE[channel]}, posted automatically and silently within about 15 minutes of going live.**\n\n"
         "**Filter with the tags at the top.** Pick more than one tag to combine them.\n"
         "👑 Mag 7 · 🏢 Big Tech · 🔐 Top Cyber · 📊 Big 4 · 🏛️ Gov / Defense · ⭐ Top YC startup · 🌱 YC startup\n"
-        "🛡️ Cybersecurity · 💻 Software · 🤖 AI/ML/Data · 🔌 Hardware · 📈 Quant · 🧭 Product\n"
+        "💠 General Cyber · 🛡️ SOC / Blue Team · 🗡️ Offensive / Red Team · 🧩 AppSec · 🔧 Security Engineering"
+        " · 📋 GRC / Risk · 🔑 IAM · 🌐 Network / IT\n"
         "🗽 NJ / NYC · 🏠 Remote · 🧳 Relocation offered"
         + (" · 🍂 Off-Season (fall/winter/spring)" if channel == "Internship" else "") + "\n\n"
         f"**Want to sort A–Z or by pay?** Use the full job board: {SITE_URL}\n\n"
@@ -469,7 +486,7 @@ def site_row(x, info, thread_url):
 def write_site(listings, posted, guild_id):
     rows = []
     for x in listings.values():
-        if not (x.get("active") and is_us_job(x)):
+        if not (x.get("active") and is_us_job(x) and in_scope(x)):
             continue
         p = posted.get(x["id"]) or {}
         url = f"https://discord.com/channels/{guild_id}/{p['thread']}" if guild_id and p.get("thread") else None
@@ -477,7 +494,7 @@ def write_site(listings, posted, guild_id):
     rows.sort(key=lambda r: -r["d"])
     SITE_DATA.parent.mkdir(exist_ok=True)
     SITE_DATA.write_text(json.dumps({"updated": int(time.time()), "jobs": rows}, separators=(",", ":")))
-    print(f"Website: {len(rows)} open US jobs")
+    print(f"Website: {len(rows)} open US cyber jobs")
 
 
 # --------------------------------------------------------------------------- main
@@ -559,7 +576,7 @@ def main():
         if dry:
             return
         last = int(now) if (done or not first_run) else state.get("last_run")
-        data = {"guild": guild_id, "guides": guides, "posted": posted}
+        data = {"guild": guild_id, "guides": guides, "posted": posted, "guide_text": state.get("guide_text", {})}
         if last:
             data["last_run"] = last
         STATE_FILE.write_text(json.dumps(data, separators=(",", ":")))
@@ -585,15 +602,54 @@ def main():
         save()
 
     listings = load_listings()
+    keys = {_key(x) for x in listings.values() if x.get("active")}
+    extra = [x for x in load_company_boards(is_us_location) if _key(x) not in keys and x["id"] not in listings]
+    listings.update({x["id"]: x for x in extra})
+    print(f"Company job boards: {len(extra)} extra early-career listings")
     yc = load_yc()
     for x in listings.values():
         classify(x, yc)
     print(f"Loaded {len(listings)} listings, {len(yc)} YC companies")
 
+    # Keep the pinned guides' text current.
+    for kind, gid in guides.items():
+        text = guide_message(kind)
+        if dry or not gid or state.get("guide_text", {}).get(kind) == text:
+            continue
+        try:
+            dc.call("PATCH", f"/channels/{gid}/messages/{gid}", {"content": text})
+            state.setdefault("guide_text", {})[kind] = text
+        except RuntimeError as e:
+            print(f"Could not update guide in {kind}: {e}")
+
+    # PRUNE=1: delete this bot's posts that are no longer in scope (not cyber), or that it lost track of.
+    if os.environ.get("PRUNE") in ("1", "true") and not dry:
+        by_thread = {p["thread"]: lid for lid, p in posted.items() if p.get("thread")}
+        keep_guides = set(guides.values())
+        removed = 0
+        for t in dc.bot_threads(guild_id, {c for c in channels.values() if c}, me):
+            tid = t["id"]
+            if tid in keep_guides:
+                continue
+            lid = by_thread.get(tid)
+            x = listings.get(lid) if lid else None
+            if x and in_scope(x):
+                continue
+            try:
+                dc.call("DELETE", f"/channels/{tid}")
+                removed += 1
+            except RuntimeError as e:
+                print(f"Could not delete {tid}: {e}")
+            if lid:
+                posted.pop(lid, None)
+            time.sleep(0.6)
+        save()
+        print(f"PRUNE: removed {removed} posts that aren't cyber roles")
+
     lookback = FIRST_RUN_LOOKBACK_DAYS if first_run else MAX_AGE_DAYS
     fresh = sorted(
         (x for x in listings.values()
-         if x.get("active") and x["id"] not in posted and is_us_job(x)
+         if x.get("active") and x["id"] not in posted and is_us_job(x) and in_scope(x)
          and now - x["date_posted"] < lookback * 86400),
         key=lambda x: x["date_posted"],
     )
@@ -617,7 +673,7 @@ def main():
     taken = {x["id"] for x in fresh}
     pool = sorted((x for x in listings.values()
                    if x.get("active") and x["id"] not in posted and x["id"] not in taken and is_us_job(x)
-                   and now - x["date_posted"] < BACKFILL_MAX_AGE_DAYS * 86400),
+                   and in_scope(x) and now - x["date_posted"] < BACKFILL_MAX_AGE_DAYS * 86400),
                   key=lambda x: -x["date_posted"])
     pool_tags = [(x, target(x), tags_for(x, target(x), None)) for x in pool]
     backfill = []
@@ -637,7 +693,15 @@ def main():
     fresh = sorted(backfill, key=lambda x: x["date_posted"]) + fresh  # newest jobs still land on top
 
     made, ai_left = 0, (AI_MAX_PER_RUN if ai_provider() else 0)
+    live = [listings.get(k) for k, p in posted.items() if not p.get("closed")]
+    n_all = sum(1 for x in live if x)
+    n_adj = sum(1 for x in live if x and x.get("adjacent"))
     for x in fresh:
+        if x.get("adjacent"):
+            if n_adj + 1 > ADJACENT_SHARE * (n_all + 1):
+                continue  # keep IT / network roles to ~10% of the board
+            n_adj += 1
+        n_all += 1
         channel = x["channel"] if (dry or channels.get(x["channel"])) else x["kind"]
         info, used = gather_info(x, ai_left > 0)
         if used:
