@@ -9,6 +9,10 @@ on:
         description: "Delete every post the bot made and repost from scratch"
         type: boolean
         default: false
+      verify:
+        description: "Only check that every bot post is silent (posts nothing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # save state.json (which jobs were already posted)
@@ -38,6 +42,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}        # optional, free AI summaries
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # optional, paid alternative
           RESET: ${{ inputs.reset && '1' || '' }}
+          VERIFY: ${{ inputs.verify && '1' || '' }}
         run: python jobbot.py
       - name: Save state
         if: always()

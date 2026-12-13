@@ -461,7 +461,30 @@ def write_site(listings, posted, guild_id):
 
 # --------------------------------------------------------------------------- main
 
+def verify():
+    """Read-only: ask Discord for the first message of every post this bot made and report its silent flag."""
+    dc = Discord(os.environ["DISCORD_BOT_TOKEN"])
+    state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
+    me = dc.call("GET", "/users/@me")["id"]
+    channels = {c for c in (os.environ.get(v) for v in CHANNEL_ENV.values()) if c}
+    ids = dc.bot_threads(state.get("guild"), channels, me)
+    silent = loud = 0
+    for tid in ids:
+        m = dc.call("GET", f"/channels/{tid}/messages/{tid}")  # a forum post's first message has the post's id
+        ok = bool(m.get("flags", 0) & SUPPRESS_NOTIFICATIONS)
+        pings = m.get("mention_everyone") or m.get("mentions") or m.get("mention_roles")
+        silent += ok
+        loud += not ok
+        print(f"{'SILENT' if ok else 'NOT SILENT'}  flags={m.get('flags', 0):<6} pings={'yes' if pings else 'none'}  {m.get('content', '')[:60]!r}")
+        time.sleep(0.3)
+    print(f"\nChecked {len(ids)} bot posts: {silent} silent, {loud} not silent")
+    if loud:
+        sys.exit(1)
+
+
 def main():
+    if os.environ.get("VERIFY") == "1":
+        return verify()
     dry = os.environ.get("DRY_RUN") == "1"
     reset = os.environ.get("RESET") in ("1", "true")
     token = os.environ.get("DISCORD_BOT_TOKEN")
