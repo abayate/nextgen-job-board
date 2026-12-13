@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NextGen Cyber Job Board</title>
+<meta name="description" content="Verified US internships, new-grad and PhD roles, filtered for Kean students. Updated every few hours.">
+<link rel="icon" href="logo.png">
+<style>
+  :root {
+    --navy: #0c1f5c; --blue: #1a3a9e; --ink: #0f172a; --muted: #5b6478; --line: #e3e7ef;
+    --bg: #f6f8fc; --card: #fff; --chip: #eef2fb; --chip-on: #1a3a9e;
+    --mag7: #7c3aed; --cyber: #dc2626; --big4: #0284c7; --bigtech: #4f46e5; --gov: #475569;
+    --topstart: #d97706; --start: #059669;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8ecf5; --muted: #9aa3b8; --line: #263049; --bg: #0b1020; --card: #121a2e; --chip: #1a2440; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--navy); color: #fff; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  .top { display: flex; align-items: center; gap: 14px; padding: 22px 0 18px; }
+  .top img { width: 52px; height: 52px; border-radius: 12px; }
+  .top h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+  .top p { margin: 2px 0 0; color: #c7d2f0; font-size: 14px; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; padding-bottom: 20px; }
+  .stat { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 10px; padding: 8px 14px; cursor: pointer; color: #fff; font: inherit; text-align: left; }
+  .stat:hover { background: rgba(255,255,255,.14); }
+  .stat b { display: block; font-size: 18px; }
+  .stat span { font-size: 12px; color: #c7d2f0; }
+  .controls { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding: 14px 0 10px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  input[type=search], select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+  input[type=search] { flex: 1 1 260px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+  .seg button { font: inherit; border: 0; background: none; color: var(--ink); padding: 8px 14px; cursor: pointer; }
+  .seg button.on { background: var(--blue); color: #fff; }
+  .label { font-size: 12px; color: var(--muted); min-width: 64px; }
+  .chip { font: inherit; font-size: 13px; border: 1px solid transparent; background: var(--chip); color: var(--ink); border-radius: 999px; padding: 4px 11px; cursor: pointer; }
+  .chip.on { background: var(--chip-on); color: #fff; }
+  .chip i { font-style: normal; opacity: .65; margin-left: 4px; font-size: 12px; }
+  .letters { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+  .letters a { font-size: 12px; color: var(--blue); text-decoration: none; padding: 2px 6px; border-radius: 6px; }
+  .letters a:hover { background: var(--chip); }
+  @media (prefers-color-scheme: dark) { .letters a { color: #9db4ff; } }
+  .meta-line { color: var(--muted); font-size: 13px; margin: 14px 0 8px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .letter-head { font-size: 13px; font-weight: 650; color: var(--muted); margin: 18px 0 6px; padding-left: 4px; }
+  .job { display: grid; grid-template-columns: 44px 1fr auto; gap: 14px; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 8px; }
+  .logo { width: 44px; height: 44px; border-radius: 10px; background: var(--chip); display: grid; place-items: center; font-weight: 700; color: var(--blue); overflow: hidden; }
+  .logo img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+  .co { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .co b { color: var(--ink); font-weight: 600; }
+  .title { font-size: 16px; font-weight: 600; margin: 1px 0 4px; }
+  .facts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .facts .pay { color: var(--ink); font-weight: 600; }
+  .badge { font-size: 11px; font-weight: 600; color: #fff; border-radius: 6px; padding: 1px 7px; }
+  .b-mag7 { background: var(--mag7); } .b-cyber { background: var(--cyber); } .b-big4 { background: var(--big4); }
+  .b-bigtech { background: var(--bigtech); } .b-gov { background: var(--gov); } .b-topstart { background: var(--topstart); } .b-start { background: var(--start); }
+  .b-field { background: var(--chip); color: var(--ink); font-weight: 500; }
+  details { margin-top: 6px; font-size: 14px; }
+  details summary { cursor: pointer; color: var(--blue); font-size: 13px; }
+  @media (prefers-color-scheme: dark) { details summary { color: #9db4ff; } }
+  .actions { display: flex; flex-direction: column; gap: 6px; }
+  .btn { font-size: 13px; text-decoration: none; text-align: center; border-radius: 8px; padding: 6px 14px; white-space: nowrap; }
+  .apply { background: var(--blue); color: #fff; }
+  .disc { border: 1px solid var(--line); color: var(--ink); }
+  .more { display: block; margin: 16px auto 40px; font: inherit; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px 22px; cursor: pointer; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; padding: 10px 0 40px; }
+  footer a { color: inherit; }
+  @media (max-width: 640px) {
+    .job { grid-template-columns: 36px 1fr; }
+    .logo { width: 36px; height: 36px; }
+    .actions { grid-column: 1 / -1; flex-direction: row; }
+    .label { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <img src="logo.png" alt="NextGen Cyber logo">
+      <div>
+        <h1>NextGen Cyber Job Board</h1>
+        <p>Verified US internships, new-grad and PhD roles · <span id="updated">loading…</span></p>
+      </div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+</header>
+
+<div class="controls">
+  <div class="wrap">
+    <div class="row">
+      <input type="search" id="q" placeholder="Search company, role or city" aria-label="Search">
+      <div class="seg" id="kind" role="group" aria-label="Job type">
+        <button data-v="" class="on">All</button><button data-v="Internship">Internships</button><button data-v="New Grad">New grad</button><button data-v="PhD">PhD</button>
+      </div>
+      <select id="sort" aria-label="Sort">
+        <option value="new">Newest first</option>
+        <option value="az">Company A–Z</option>
+        <option value="za">Company Z–A</option>
+        <option value="pay">Highest pay</option>
+      </select>
+    </div>
+    <div class="row" id="tiers"><span class="label">Company</span></div>
+    <div class="row" id="fields"><span class="label">Field</span></div>
+    <div class="row" id="flags"><span class="label">Filters</span></div>
+    <div class="letters" id="letters"></div>
+  </div>
+</div>
+
+<main class="wrap">
+  <div class="meta-line"><span id="count"></span><a href="#" id="clear" style="color:inherit">Clear filters</a></div>
+  <div id="list"></div>
+  <button class="more" id="more" hidden>Show more</button>
+</main>
+<footer class="wrap">
+  Built by NextGen Cyber at Kean University. Listings come from the
+  <a href="https://github.com/SimplifyJobs">SimplifyJobs</a> and <a href="https://github.com/vanshb03">CS Careers</a> lists;
+  pay and summaries come from each company's own posting. Always confirm details on the company site before applying.
+</footer>
+
+<script>
+const TIERS = [
+  ["Mag 7", "mag7"], ["Big Tech", "bigtech"], ["Top Cyber", "cyber"], ["Big 4", "big4"],
+  ["Gov / Defense", "gov"], ["Top Startup", "topstart", "Top YC startup"], ["Startup", "start", "YC startup"],
+];
+const FIELDS = ["Cybersecurity", "Software", "AI/ML/Data", "Hardware", "Quant", "Product"];
+const FLAGS = [
+  ["nj", "NJ / NYC", j => j.nj], ["rm", "Remote", j => j.rm], ["r", "Relocation offered", j => j.r === "Offered"],
+  ["p", "Pay listed", j => j.ph], ["off", "Off-season internships", j => j.off], ["post", "Posted in Discord", j => j.post],
+];
+const PAGE = 150;
+const state = { q: "", kind: "", sort: "new", tiers: new Set(), fields: new Set(), flags: new Set(), shown: PAGE };
+let JOBS = [];
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const ago = d => { const s = Date.now() / 1000 - d; if (s < 3600) return "just now"; if (s < 86400) return Math.floor(s / 3600) + "h ago"; return Math.floor(s / 86400) + "d ago"; };
+const tierInfo = t => TIERS.find(x => x[0] === t);
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : null;
+
+function chip(parent, label, set, key, count) {
+  const b = el("button", "chip", label);
+  if (count != null) b.append(el("i", null, count.toLocaleString()));
+  b.onclick = () => { set.has(key) ? set.delete(key) : set.add(key); b.classList.toggle("on"); state.shown = PAGE; render(); };
+  b.dataset.key = key;
+  parent.append(b);
+}
+
+function matches(j) {
+  if (state.kind && j.k !== state.kind) return false;
+  if (state.tiers.size && !state.tiers.has(j.tier)) return false;
+  if (state.fields.size && !(state.fields.has(j.f) || (state.fields.has("Cybersecurity") && j.cy))) return false;
+  for (const f of state.flags) { const fl = FLAGS.find(x => x[0] === f); if (!fl[2](j)) return false; }
+  if (state.q) {
+    const hay = (j.c + " " + j.t + " " + j.l).toLowerCase();
+    if (!state.q.split(/\s+/).every(w => hay.includes(w))) return false;
+  }
+  return true;
+}
+
+function sorted(list) {
+  const by = {
+    new: (a, b) => b.d - a.d,
+    az: (a, b) => a.c.localeCompare(b.c, undefined, { sensitivity: "base" }) || b.d - a.d,
+    za: (a, b) => b.c.localeCompare(a.c, undefined, { sensitivity: "base" }) || b.d - a.d,
+    pay: (a, b) => (b.ph || 0) - (a.ph || 0) || b.d - a.d,
+  }[state.sort];
+  return list.slice().sort(by);
+}
+
+function card(j) {
+  const row = el("article", "job");
+  const logo = el("div", "logo", (j.c[0] || "?").toUpperCase());
+  if (safeUrl(j.logo)) {
+    const img = new Image(); img.alt = ""; img.loading = "lazy"; img.src = j.logo;
+    img.onload = () => { logo.textContent = ""; logo.append(img); };
+  }
+  const mid = el("div");
+  const co = el("div", "co"); co.append(el("b", null, j.c));
+  const ti = tierInfo(j.tier);
+  if (ti) co.append(el("span", "badge b-" + ti[1], ti[2] || ti[0]));
+  if (j.f) co.append(el("span", "badge b-field", j.f));
+  mid.append(co, el("div", "title", j.t));
+  const facts = el("div", "facts");
+  if (j.p) facts.append(el("span", "pay", j.p));
+  if (j.l) facts.append(el("span", null, j.l));
+  if (j.k === "Internship" && j.du) facts.append(el("span", null, j.du));
+  if (j.r === "Offered") facts.append(el("span", null, "Relocation offered"));
+  facts.append(el("span", null, ({ Internship: "Internship", "New Grad": "New grad", PhD: "PhD / research" })[j.k] + " · " + ago(j.d)));
+  mid.append(facts);
+  if (j.s) { const d = el("details"); d.append(el("summary", null, "What you'd do"), el("div", null, j.s)); mid.append(d); }
+  const act = el("div", "actions");
+  const apply = el("a", "btn apply", "Apply"); apply.href = safeUrl(j.u) || "#"; apply.target = "_blank"; apply.rel = "noopener";
+  act.append(apply);
+  if (safeUrl(j.post)) { const d = el("a", "btn disc", "Discord"); d.href = j.post; d.target = "_blank"; d.rel = "noopener"; act.append(d); }
+  row.append(logo, mid, act);
+  return row;
+}
+
+function render() {
+  const list = sorted(JOBS.filter(matches));
+  $("count").textContent = list.length.toLocaleString() + " roles";
+  const box = $("list"); box.textContent = "";
+  if (!list.length) { box.append(el("div", "empty", "No roles match. Try removing a filter.")); }
+  const alpha = state.sort === "az" || state.sort === "za";
+  const letters = $("letters"); letters.textContent = "";
+  let last = null;
+  const seen = new Set();
+  list.slice(0, state.shown).forEach(j => {
+    if (alpha) {
+      const L = /[a-z]/i.test(j.c[0]) ? j.c[0].toUpperCase() : "#";
+      if (L !== last) { const h = el("div", "letter-head", L); h.id = "L-" + L; box.append(h); last = L; seen.add(L); }
+    }
+    box.append(card(j));
+  });
+  if (alpha) {
+    const all = new Set(list.map(j => /[a-z]/i.test(j.c[0]) ? j.c[0].toUpperCase() : "#"));
+    [...all].sort().forEach(L => {
+      const a = el("a", null, L); a.href = "#L-" + L;
+      a.onclick = e => { if (!seen.has(L)) { e.preventDefault(); const i = list.findIndex(j => (/[a-z]/i.test(j.c[0]) ? j.c[0].toUpperCase() : "#") === L); state.shown = Math.max(state.shown, i + PAGE); render(); setTimeout(() => location.hash = "L-" + L, 0); } };
+      letters.append(a);
+    });
+  }
+  $("more").hidden = list.length <= state.shown;
+  const p = new URLSearchParams(); if (state.q) p.set("q", state.q); if (state.kind) p.set("type", state.kind);
+  history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
+}
+
+function stats() {
+  const s = $("stats");
+  const add = (n, label, fn) => { const b = el("button", "stat"); b.append(el("b", null, n.toLocaleString()), el("span", null, label)); b.onclick = fn; s.append(b); };
+  add(JOBS.length, "open US roles", () => { reset(); });
+  add(JOBS.filter(j => j.cy).length, "cybersecurity", () => { reset(); toggle("fields", "Cybersecurity"); });
+  add(JOBS.filter(j => j.nj).length, "in NJ / NYC", () => { reset(); toggle("flags", "nj"); });
+  add(JOBS.filter(j => Date.now() / 1000 - j.d < 86400 * 3).length, "posted in the last 3 days", () => { reset(); state.sort = "new"; $("sort").value = "new"; render(); });
+}
+
+function toggle(group, key) {
+  state[group].add(key);
+  document.querySelectorAll("#" + group + " .chip").forEach(c => { if (c.dataset.key === key) c.classList.add("on"); });
+  render();
+}
+
+function reset() {
+  state.q = ""; state.kind = ""; state.tiers.clear(); state.fields.clear(); state.flags.clear(); state.shown = PAGE;
+  $("q").value = ""; document.querySelectorAll(".chip.on").forEach(c => c.classList.remove("on"));
+  document.querySelectorAll("#kind button").forEach(b => b.classList.toggle("on", b.dataset.v === ""));
+  render();
+}
+
+fetch("jobs.json", { cache: "no-cache" }).then(r => r.json()).then(data => {
+  JOBS = data.jobs;
+  $("updated").textContent = "updated " + ago(data.updated);
+  const count = fn => JOBS.filter(fn).length;
+  TIERS.forEach(([t, , label]) => chip($("tiers"), label || t, state.tiers, t, count(j => j.tier === t)));
+  FIELDS.forEach(f => chip($("fields"), f, state.fields, f, count(j => j.f === f || (f === "Cybersecurity" && j.cy))));
+  FLAGS.forEach(([k, label, fn]) => chip($("flags"), label, state.flags, k, count(fn)));
+  stats();
+  const p = new URLSearchParams(location.search);
+  if (p.get("q")) { state.q = p.get("q").toLowerCase(); $("q").value = p.get("q"); }
+  if (p.get("type")) { state.kind = p.get("type"); document.querySelectorAll("#kind button").forEach(b => b.classList.toggle("on", b.dataset.v === state.kind)); }
+  render();
+}).catch(() => { $("list").append(el("div", "empty", "Couldn't load the job list. Refresh to try again.")); });
+
+let timer;
+$("q").oninput = e => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value.trim().toLowerCase(); state.shown = PAGE; render(); }, 150); };
+$("sort").onchange = e => { state.sort = e.target.value; state.shown = PAGE; render(); };
+$("kind").onclick = e => { const b = e.target.closest("button"); if (!b) return; state.kind = b.dataset.v; state.shown = PAGE; document.querySelectorAll("#kind button").forEach(x => x.classList.toggle("on", x === b)); render(); };
+$("more").onclick = () => { state.shown += PAGE; render(); };
+$("clear").onclick = e => { e.preventDefault(); reset(); };
+</script>
+</body>
+</html>

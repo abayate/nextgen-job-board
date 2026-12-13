@@ -163,8 +163,36 @@ def clean_url(u):
     return urllib.parse.urlunsplit((p.scheme, p.netloc, path, urllib.parse.urlencode(q), ""))
 
 
+SHORTENERS = ("go.vansh.nyc", "bit.ly", "tinyurl.com", "lnkd.in")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def resolve(url):
+    """Follow short links to the real posting URL (reads the redirect, doesn't load the page)."""
+    for _ in range(4):
+        if urllib.parse.urlsplit(url).netloc not in SHORTENERS:
+            return url
+        try:
+            opener = urllib.request.build_opener(_NoRedirect)
+            opener.open(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15)
+            return url
+        except urllib.error.HTTPError as e:
+            loc = e.headers.get("Location")
+            if e.code in (301, 302, 303, 307, 308) and loc:
+                url = urllib.parse.urljoin(url, loc)
+                continue
+            return url
+        except Exception:  # noqa: BLE001
+            return url
+    return url
+
+
 def fetch_details(url):
-    u = clean_url(url)
+    u = clean_url(resolve(url))
     host = urllib.parse.urlsplit(u).netloc
     order = []
     if "greenhouse.io" in host or "gh_jid" in u:

@@ -1,8 +1,8 @@
 """Short, student-friendly job summaries.
 
 Provider order (first one configured wins):
-  1. ANTHROPIC_API_KEY  -> Claude (paid; best quality)
-  2. GITHUB_TOKEN       -> GitHub Models free tier (what the GitHub Action uses, $0)
+  1. GEMINI_API_KEY     -> Google Gemini free tier ($0; key from aistudio.google.com)
+  2. ANTHROPIC_API_KEY  -> Claude (paid, a few dollars a month)
   3. nothing            -> plain extract of the first sentences of the posting
 Returns {"summary": str, "pay": str|None, "duration": str|None}.
 """
@@ -45,9 +45,29 @@ def _parse(raw):
     return out
 
 
+def ai_provider():
+    """Which AI service is configured, if any."""
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "claude"
+    return None
+
+
 def ai_summary(title, company, text):
     prompt = PROMPT.format(title=title, company=company, text=text[:6000])
-    if os.environ.get("ANTHROPIC_API_KEY"):
+    provider = ai_provider()
+    if provider == "gemini":
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        r = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", {
+            "x-goog-api-key": os.environ["GEMINI_API_KEY"],
+            "Content-Type": "application/json",
+        }, {"contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 400,
+                                 "responseMimeType": "application/json"}})
+        parts = r["candidates"][0]["content"]["parts"]
+        return _parse("".join(p.get("text", "") for p in parts))
+    if provider == "claude":
         r = _post("https://api.anthropic.com/v1/messages", {
             "x-api-key": os.environ["ANTHROPIC_API_KEY"],
             "anthropic-version": "2023-06-01",
@@ -55,15 +75,6 @@ def ai_summary(title, company, text):
         }, {"model": os.environ.get("ANTHROPIC_MODEL", "claude-haiku-5-5"), "max_tokens": 300,
             "messages": [{"role": "user", "content": prompt}]})
         return _parse("".join(b.get("text", "") for b in r.get("content", [])))
-    if os.environ.get("GITHUB_TOKEN"):
-        r = _post("https://models.github.ai/inference/chat/completions", {
-            "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
-            "Content-Type": "application/json",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }, {"model": os.environ.get("GITHUB_MODEL", "openai/gpt-4.1-mini"), "max_tokens": 300,
-            "temperature": 0.2, "messages": [{"role": "user", "content": prompt}]})
-        return _parse(r["choices"][0]["message"]["content"])
     return None
 
 

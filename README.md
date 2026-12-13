@@ -10,12 +10,24 @@ Posts new **US** internships, new-grad roles and PhD/research roles into three D
 
 Each job goes to exactly one channel. Cybersecurity jobs stay in whichever of these fits them and get the 🛡️ Cybersecurity tag.
 
-Each post shows:
-- **Title**: `Company | Job title`, linked to the application
-- **Short summary**: 2–3 plain-English sentences on what the job actually involves (written by AI from the real posting)
-- **💰 Pay · 📍 Location · ⏳ Duration · 🧳 Relocation** (duration on internships only; relocation says Offered, Not offered, or Not mentioned, based on the posting, including intern housing stipends)
+**Job board website:** https://abayate.github.io/nextgen-job-board/ lists every open US role from the same sources. Students can sort it A–Z, by pay, or newest first, and filter by company tier, field, location, and relocation. It's rebuilt on every run.
 
-When a job closes, its post is renamed `[CLOSED]` and locked.
+Each Discord post shows:
+- **Title:** `Company · Job title`. The preview line under it shows pay, location, and duration (duration on internships), so students can scan without opening the post.
+- **Card:** the company and its tier (👑 Mag 7, 🔐 Top cyber company, …), the company logo, a 2–3 sentence summary, and pay, location, duration, and relocation. Fields that aren't known are left out instead of saying "Not listed."
+- **Buttons:** **Apply**, plus **All <company> jobs**, which opens the website filtered to that company.
+
+Each channel has a pinned, locked "📌 Start here" post that explains the tags and links to the website. When a job closes, its post is renamed `[CLOSED]` and locked.
+
+## Company tiers
+
+These are curated in `companies.py`, so edit them freely:
+- 👑 **Mag 7**: Apple, Microsoft, Google, Amazon, Meta, Nvidia, Tesla
+- 🏢 **Big Tech**: Netflix, Oracle, Salesforce, IBM, Intel, Cisco, OpenAI, Anthropic, Stripe, …
+- 🔐 **Top Cyber**: CrowdStrike, Palo Alto Networks, Fortinet, Zscaler, Cloudflare, Okta, SentinelOne, Wiz, …
+- 📊 **Big 4**: Deloitte, PwC, EY, KPMG
+- 🏛️ **Gov / Defense**: Lockheed Martin, Northrop Grumman, Booz Allen, MITRE, Leidos, national labs, …
+- ⭐ **Top YC startup** / 🌱 **YC startup**: matched against Y Combinator's public company list (the [yc-oss API](https://github.com/yc-oss/api)). "Top" is YC's own Top Companies ranking.
 
 ## Where the jobs come from
 
@@ -33,6 +45,9 @@ Duplicates across lists get merged. Open job boards like Indeed and LinkedIn are
 
 ## Forum tags (students filter by these)
 
+Company: 👑 Mag 7 · 🏢 Big Tech · 🔐 Top Cyber · 📊 Big 4 · 🏛️ Gov / Defense · ⭐ Top Startup · 🌱 Startup
+
+
 Every channel: 🛡️ Cybersecurity · 💻 Software · 🤖 AI/ML/Data · 🔌 Hardware · 📈 Quant · 🧭 Product · 🗽 NJ / NYC · 🏠 Remote · 🧳 Relocation (offered)
 Plus 🍂 Off-Season (fall/winter/spring) in `#internships`, and 🎓 Internship / 🚀 Full-time in `#phd-research`.
 
@@ -41,8 +56,11 @@ Only US jobs are posted (in-person anywhere in the US, or US-remote). NJ / NYC i
 ## Cost: $0
 
 - Runs on **GitHub Actions** every 4 hours (free).
-- AI summaries use **GitHub Models' free tier** through the workflow's built-in token. That's about 25 summaries per run, 150 a day. Any job past that limit gets a plain excerpt from the posting instead.
-- Optional: add an `ANTHROPIC_API_KEY` repo secret to use Claude for summaries instead (paid, roughly a few cents a day).
+- The website is hosted free on **GitHub Pages**.
+- AI summaries use **Google Gemini's free tier**. Make a key at https://aistudio.google.com/apikey, then run `gh secret set GEMINI_API_KEY --repo abayate/nextgen-job-board` and paste it when asked. That's about 20 summaries per run. Without a key, posts get a plain excerpt from the posting instead.
+- Optional: an `ANTHROPIC_API_KEY` secret uses Claude instead (paid, a few dollars a month).
+
+**Starting over:** go to Actions → Post jobs to Discord → Run workflow and tick **reset**. The bot deletes every post it made and reposts from scratch.
 
 ## One-time setup
 

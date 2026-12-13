@@ -1,15 +1,20 @@
 """NextGen Cyber job board bot.
 
-Pulls new internship / new-grad / PhD listings from curated, verified public
-feeds (SimplifyJobs and the CS Careers / vanshb03 lists), fetches the real
-posting from the employer's site for pay + a short summary, and posts each one as a silent post in a Discord forum channel, tagged
-so students can filter (Internship, New Grad, PhD, Cybersecurity, NJ/NYC, ...).
-When a listing closes, its post is renamed "[CLOSED]" and locked.
+Pulls new US internship / new-grad / PhD listings from curated, verified public
+feeds (SimplifyJobs and the CS Careers / vanshb03 lists), reads the real posting
+on the employer's site for pay, duration, relocation and a short summary, and
+posts each job silently into one of three Discord forum channels, tagged by
+company tier (Mag 7, Top Cyber, Big 4, ...), field and location. It also writes
+docs/jobs.json for the sortable job board website. When a listing closes, its
+post is renamed "[CLOSED]" and locked.
 
-Standard library only. Configure with environment variables:
+Standard library only. Environment:
   DISCORD_BOT_TOKEN   bot token (secret)
   DISCORD_CHANNEL_INTERNSHIPS, DISCORD_CHANNEL_NEW_GRAD, DISCORD_CHANNEL_PHD
                       forum channel IDs (PhD is optional; falls back to the others)
+  SITE_URL            public URL of the job board website
+  GEMINI_API_KEY / ANTHROPIC_API_KEY   optional, for AI summaries
+  RESET=1             delete every post this bot made in the channels and start over
   DRY_RUN=1           print what would be posted instead of posting
 """
 
@@ -19,11 +24,13 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from companies import load_yc, logo_url, norm, tier_of
 from enrich import clean_url, duration_from_text, fetch_details
-from summarize import ai_summary, plain_summary
+from summarize import ai_provider, ai_summary, plain_summary
 
 RAW = "https://raw.githubusercontent.com/{}/.github/scripts/listings.json"
 FEEDS = [  # (kind, source name, url) - earlier feeds win when the same job is in two lists
@@ -32,50 +39,69 @@ FEEDS = [  # (kind, source name, url) - earlier feeds win when the same job is i
     ("Internship", "CS Careers", RAW.format("vanshb03/Summer2027-Internships/dev")),
     ("New Grad", "CS Careers", RAW.format("vanshb03/New-Grad-2027/dev")),
 ]
-AI_MAX_PER_RUN = int(os.environ.get("AI_MAX_PER_RUN", "25"))  # GitHub Models free tier ~150/day
 
-STATE_FILE = Path(__file__).with_name("state.json")
+HERE = Path(__file__).parent
+STATE_FILE = HERE / "state.json"
+SITE_DATA = HERE / "docs" / "jobs.json"
+SITE_URL = os.environ.get("SITE_URL") or "https://abayate.github.io/nextgen-job-board/"
 API = "https://discord.com/api/v10"
 SUPPRESS_NOTIFICATIONS = 1 << 12  # Discord "@silent" message flag
+PINNED = 1 << 1                    # forum post "pinned" flag
 
-FIRST_RUN_LOOKBACK_DAYS = 2   # first run: only post listings from the last 2 days
+FIRST_RUN_LOOKBACK_DAYS = 2   # first run (or reset): only post listings from the last 2 days
 MAX_AGE_DAYS = 7              # never post anything older than this
-MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "30"))  # per run; keeps the channel from flooding
+MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "40"))
+AI_MAX_PER_RUN = int(os.environ.get("AI_MAX_PER_RUN", "20"))
 TRACK_DAYS = 45               # how long to watch a post for "closed" updates
 
-# One forum channel per audience. Each job goes to exactly one channel:
-# PhD/Master's-level roles -> PhD channel, otherwise by the list it came from.
+# ------------------------------------------------------------------ channels + tags
+
 CHANNEL_ENV = {
     "Internship": "DISCORD_CHANNEL_INTERNSHIPS",
     "New Grad": "DISCORD_CHANNEL_NEW_GRAD",
     "PhD": "DISCORD_CHANNEL_PHD",
 }
 
-# Tag emojis; the tags each channel gets are listed in CHANNEL_TAGS.
-TAGS = {
-    "Cybersecurity": "🛡️", "Software": "💻", "AI/ML/Data": "🤖", "Hardware": "🔌",
-    "Quant": "📈", "Product": "🧭", "NJ / NYC": "🗽", "Remote": "🏠", "Relocation": "🧳", "Off-Season": "🍂",
+TAGS = {  # name -> emoji
+    "Mag 7": "👑", "Big Tech": "🏢", "Top Cyber": "🔐", "Big 4": "📊", "Gov / Defense": "🏛️",
+    "Top Startup": "⭐", "Startup": "🌱",
     "Internship": "🎓", "Full-time": "🚀",
+    "Cybersecurity": "🛡️", "Software": "💻", "AI/ML/Data": "🤖", "Hardware": "🔌", "Quant": "📈", "Product": "🧭",
+    "NJ / NYC": "🗽", "Remote": "🏠", "Relocation": "🧳", "Off-Season": "🍂",
 }
-_FIELDS = ["Cybersecurity", "Software", "AI/ML/Data", "Hardware", "Quant", "Product", "NJ / NYC", "Remote", "Relocation"]
-CHANNEL_TAGS = {
-    "Internship": _FIELDS + ["Off-Season"],
-    "New Grad": _FIELDS,
-    "PhD": ["Internship", "Full-time"] + _FIELDS,
+TIER_TAGS = ["Mag 7", "Big Tech", "Top Cyber", "Big 4", "Gov / Defense", "Top Startup", "Startup"]
+FIELD_TAGS = ["Cybersecurity", "Software", "AI/ML/Data", "Hardware", "Quant", "Product"]
+_COMMON = TIER_TAGS + FIELD_TAGS + ["NJ / NYC", "Remote", "Relocation"]
+CHANNEL_TAGS = {  # order = order in Discord's tag bar; at most 20 per channel
+    "Internship": _COMMON + ["Off-Season"],
+    "New Grad": _COMMON,
+    "PhD": ["Internship", "Full-time"] + _COMMON,
 }
+
 CATEGORY_TAG = {
     "Software": "Software", "Software Engineering": "Software",
     "AI/ML/Data": "AI/ML/Data", "Data Science, AI & Machine Learning": "AI/ML/Data",
     "Hardware": "Hardware", "Quant": "Quant",
     "Product": "Product", "Product Management": "Product",
 }
-EMBED_COLOR = {"Internship": 0x3B82F6, "New Grad": 0x22C55E, "PhD": 0xA855F7, "Cybersecurity": 0xEF4444}
+COLOR = {  # embed stripe
+    "Mag 7": 0x8B5CF6, "Top Cyber": 0xEF4444, "Big 4": 0x0EA5E9, "Big Tech": 0x6366F1,
+    "Gov / Defense": 0x64748B, "Top Startup": 0xF59E0B, "Startup": 0x10B981,
+    "Internship": 0x3B82F6, "New Grad": 0x22C55E, "PhD": 0xA855F7,
+}
+TIER_LABEL = {
+    "Mag 7": "👑 Mag 7", "Big Tech": "🏢 Big Tech", "Top Cyber": "🔐 Top cyber company", "Big 4": "📊 Big 4",
+    "Gov / Defense": "🏛️ Gov / Defense", "Top Startup": "⭐ Top YC startup", "Startup": "🌱 YC startup",
+}
 
 CYBER_RE = re.compile(
     r"\bsecurity\b|cyber|penetration|pen ?test|red team|blue team|\bSOC\b(?! design| verification)"
     r"|threat|incident response|forensic|malware|vulnerab|\bIAM\b|identity (&|and) access|\bGRC\b|appsec|infosec",
     re.I,
 )
+LOCAL_RE = re.compile(
+    r"\bNJ\b|New Jersey|\bNY\b|New York|NYC|Newark|Jersey City|Hoboken|Princeton|Brooklyn|Manhattan", re.I)
+
 US_STATES = {
     "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY",
     "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH",
@@ -89,6 +115,12 @@ US_NAMES_RE = re.compile(
     r"|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont"
     r"|Virginia|Washington|West Virginia|Wisconsin|Wyoming)$", re.I)
 
+RELO_YES = re.compile(r"relocation (?:assistance|package|support|benefits?|stipend|bonus|reimbursement|is (?:available|provided|offered))"
+                      r"|(?:offer|provide|include)s? relocation|housing (?:stipend|allowance|assistance)|corporate housing"
+                      r"|relocation and housing", re.I)
+RELO_NO = re.compile(r"no relocation|relocation (?:is )?not (?:available|provided|offered)|(?:does|will) not (?:offer|provide) relocation"
+                     r"|without relocation|relocation assistance is not", re.I)
+
 
 def is_us_location(loc):
     loc = loc.strip()
@@ -99,15 +131,7 @@ def is_us_location(loc):
 
 
 def is_us_job(x):
-    """At least one location is in the US (or US-remote)."""
     return any(is_us_location(l) for l in (x.get("locations") or []))
-
-
-RELO_YES = re.compile(r"relocation (?:assistance|package|support|benefits?|stipend|bonus|reimbursement|is (?:available|provided|offered))"
-                      r"|(?:offer|provide|include)s? relocation|housing (?:stipend|allowance|assistance)|corporate housing"
-                      r"|relocation and housing", re.I)
-RELO_NO = re.compile(r"no relocation|relocation (?:is )?not (?:available|provided|offered)|(?:does|will) not (?:offer|provide) relocation"
-                     r"|without relocation|relocation assistance is not", re.I)
 
 
 def relocation_from_text(text):
@@ -116,12 +140,6 @@ def relocation_from_text(text):
     if RELO_YES.search(text or ""):
         return "Offered"
     return None
-
-
-LOCAL_RE = re.compile(
-    r"\bNJ\b|New Jersey|\bNY\b|New York|NYC|Newark|Jersey City|Hoboken|Princeton|Brooklyn|Manhattan",
-    re.I,
-)
 
 
 # --------------------------------------------------------------------------- data
@@ -155,12 +173,12 @@ def load_listings():
                 x["terms"] = [x["season"]]
             # Trust the title over the list it came from ("New Grad Intern" is an internship).
             if re.search(r"\bintern(ship)?s?\b|\bco-?op\b", x["title"], re.I):
-                kind_x = "Internship"
+                x["kind"] = "Internship"
             elif kind == "Internship" and re.search(r"\bnew grad|\bentry[- ]level\b", x["title"], re.I):
-                kind_x = "New Grad"
+                x["kind"] = "New Grad"
             else:
-                kind_x = kind
-            x["kind"], x["source"] = kind_x, source
+                x["kind"] = kind
+            x["source"] = source
             out[x["id"]] = x
             seen_urls.add(u)
             if x.get("active"):
@@ -168,66 +186,91 @@ def load_listings():
     return out
 
 
-def channel_for(x):
+def classify(x, yc):
+    """Attach channel, tier, logo, field and location flags to a listing."""
     degrees = x.get("degrees") or []
-    if "PhD" in degrees and "Bachelor's" not in degrees:
-        return "PhD"
-    return x["kind"]
+    x["channel"] = "PhD" if "PhD" in degrees and "Bachelor's" not in degrees else x["kind"]
+    tier, domain = tier_of(x["company_name"])
+    logo = logo_url(domain)
+    if not tier:
+        y = yc.get(norm(x["company_name"]))
+        if y:
+            tier = "Top Startup" if y["top"] else "Startup"
+            logo = y.get("logo") or logo
+    x["tier"], x["logo"] = tier, logo
+    x["cyber"] = bool(CYBER_RE.search(x["title"]))
+    x["field"] = "Cybersecurity" if x["cyber"] else CATEGORY_TAG.get(x.get("category"))
+    locs = " ".join(x.get("locations") or [])
+    x["local"] = bool(LOCAL_RE.search(locs))
+    x["remote"] = bool(re.search(r"remote", locs, re.I))
+    terms = x.get("terms") or []
+    x["offseason"] = (x["kind"] == "Internship" and bool(terms) and terms != ["N/A"]
+                      and not any("Summer" in t for t in terms))
+    return x
 
 
-def tags_for(x, channel):
+def tags_for(x, channel, relocation):
     """Tags in priority order (Discord allows 5 per post)."""
     tags = []
     if channel == "PhD":
         tags.append("Internship" if x["kind"] == "Internship" else "Full-time")
-    if CYBER_RE.search(x["title"]):
+    if x["tier"]:
+        tags.append(x["tier"])
+    if x["cyber"]:
         tags.append("Cybersecurity")
     cat = CATEGORY_TAG.get(x.get("category"))
-    if cat:
+    if cat and cat not in tags:
         tags.append(cat)
-    locs = " ".join(x.get("locations") or [])
-    if LOCAL_RE.search(locs):
+    if x["local"]:
         tags.append("NJ / NYC")
-    elif re.search(r"remote", locs, re.I):
+    elif x["remote"]:
         tags.append("Remote")
-    if x.get("relocation") == "Offered":
+    if relocation == "Offered":
         tags.append("Relocation")
-    terms = x.get("terms") or []
-    if channel == "Internship" and terms and terms != ["N/A"] and not any("Summer" in t for t in terms):
+    if channel == "Internship" and x["offseason"]:
         tags.append("Off-Season")
     return [t for t in tags if t in CHANNEL_TAGS[channel]][:5]
 
 
-def build_post(x, tags, info, channel):
-    company, title = x["company_name"].strip(), x["title"].strip()
-    name = f"{company} | {title}"
-    if len(name) > 100:
-        name = name[:97] + "..."
-    locs = sorted(x.get("locations") or ["Not listed"], key=lambda l: not is_us_location(l))
-    loc_text = ", ".join(locs[:3]) + (f" +{len(locs) - 3} more" if len(locs) > 3 else "")
-    fields = [
-        {"name": "💰 Pay", "value": (info.get("pay") or "Not listed")[:1024], "inline": True},
-        {"name": "📍 Location", "value": loc_text[:1024], "inline": True},
-    ]
-    if x["kind"] == "Internship":
-        fields.append({"name": "⏳ Duration", "value": (info.get("duration") or "Not listed")[:1024], "inline": True})
-    fields.append({"name": "🧳 Relocation", "value": info.get("relocation") or "Not mentioned", "inline": True})
-    color = EMBED_COLOR["Cybersecurity"] if "Cybersecurity" in tags else EMBED_COLOR[channel]
-    embed = {"title": title[:256], "url": x["url"], "color": color, "fields": fields}
-    if info.get("summary"):
-        embed["description"] = info["summary"][:600]
-    return name, f"**[Apply here]({x['url']})**", embed
+def location_text(x, limit=3):
+    locs = sorted(x.get("locations") or [], key=lambda l: not is_us_location(l))
+    if not locs:
+        return None
+    return ", ".join(locs[:limit]) + (f" +{len(locs) - limit} more" if len(locs) > limit else "")
 
 
-def gather_info(x, ai_budget):
-    """Real posting -> pay, duration, summary. Returns (info, ai_used)."""
+def pay_per_hour(pay):
+    """Rough hourly number from a pay string, for sorting on the website."""
+    if not pay:
+        return None
+    nums = []
+    for n, k in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*([kK])?", pay):
+        v = float(n.replace(",", ""))
+        nums.append(v * 1000 if k else v)
+    nums = [n for n in nums if n >= 10]
+    if not nums:
+        return None
+    lo, p = min(nums), pay.lower()
+    if re.search(r"hour|/hr|hr\b", p) or lo < 300:
+        return round(lo, 2)
+    if re.search(r"month|/mo", p):
+        return round(lo / 173, 2)
+    if re.search(r"week|/wk", p):
+        return round(lo / 40, 2)
+    return round(lo / 2080, 2)  # yearly
+
+
+# ------------------------------------------------------------------------- post
+
+def gather_info(x, use_ai):
+    """Real posting -> pay, duration, relocation, summary. Returns (info, ai_used)."""
     info = {"pay": None, "duration": None, "summary": None, "relocation": None}
     d = fetch_details(x["url"])
     text = (d or {}).get("description") or ""
     if d:
         info["pay"] = d.get("pay")
     ai_used = False
-    if text and ai_budget > 0:
+    if text and use_ai:
         try:
             ai = ai_summary(x["title"], x["company_name"], text)
             ai_used = ai is not None
@@ -244,8 +287,83 @@ def gather_info(x, ai_budget):
     if not info["duration"]:
         info["duration"] = duration_from_text(text, x.get("terms"))
     info["relocation"] = info["relocation"] or relocation_from_text(text)
-    x["relocation"] = info["relocation"]
     return info, ai_used
+
+
+def build_post(x, tags, info, channel):
+    company, title = x["company_name"].strip(), x["title"].strip()
+    name = f"{company} · {title}"
+    if len(name) > 100:
+        name = name[:99] + "…"
+    loc = location_text(x)
+    show_duration = x["kind"] == "Internship" and info.get("duration")
+
+    # First line doubles as the preview under the title in the forum list.
+    facts = []
+    if info.get("pay"):
+        facts.append(f"💰 {info['pay']}")
+    if loc:
+        facts.append(f"📍 {location_text(x, 1)}")
+    if show_duration:
+        facts.append(f"⏳ {info['duration']}")
+    if info.get("relocation") == "Offered":
+        facts.append("🧳 Relocation")
+    content = " · ".join(facts) or "Open the post for details"
+
+    fields = []
+    if info.get("pay"):
+        fields.append({"name": "💰 Pay", "value": info["pay"][:1024], "inline": True})
+    if loc:
+        fields.append({"name": "📍 Location", "value": loc[:1024], "inline": True})
+    if show_duration:
+        fields.append({"name": "⏳ Duration", "value": info["duration"][:1024], "inline": True})
+    if info.get("relocation"):
+        fields.append({"name": "🧳 Relocation", "value": info["relocation"], "inline": True})
+
+    kind_label = {"Internship": "Internship", "New Grad": "New grad", "PhD": "PhD / research"}[channel]
+    author = company + (f"  ·  {TIER_LABEL[x['tier']]}" if x.get("tier") else "")
+    color = COLOR["Top Cyber"] if x["cyber"] else COLOR.get(x.get("tier"), COLOR[channel])
+    embed = {
+        "author": {"name": author[:256]},
+        "title": title[:256],
+        "url": x["url"],
+        "color": color,
+        "fields": fields,
+        "footer": {"text": f"{kind_label} · via {x.get('source', 'Simplify')} · posted"},
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(x["date_posted"])),
+    }
+    if info.get("summary"):
+        embed["description"] = info["summary"][:600]
+    if x.get("logo"):
+        embed["thumbnail"] = {"url": x["logo"]}
+    board = SITE_URL + "?q=" + urllib.parse.quote(company)
+    components = [{"type": 1, "components": [
+        {"type": 2, "style": 5, "label": "Apply", "url": x["url"][:512]},
+        {"type": 2, "style": 5, "label": f"All {company[:40]} jobs", "url": board[:512]},
+    ]}]
+    return name, content, embed, components
+
+
+GUIDE = {
+    "Internship": "internships and co-ops",
+    "New Grad": "full-time new-grad and entry-level roles",
+    "PhD": "roles that require a Master's or PhD",
+}
+
+
+def guide_message(channel):
+    return (
+        f"**This channel lists US {GUIDE[channel]}, posted automatically and silently every few hours.**\n\n"
+        "**Filter with the tags at the top.** Pick more than one tag to combine them.\n"
+        "👑 Mag 7 · 🏢 Big Tech · 🔐 Top Cyber · 📊 Big 4 · 🏛️ Gov / Defense · ⭐ Top YC startup · 🌱 YC startup\n"
+        "🛡️ Cybersecurity · 💻 Software · 🤖 AI/ML/Data · 🔌 Hardware · 📈 Quant · 🧭 Product\n"
+        "🗽 NJ / NYC · 🏠 Remote · 🧳 Relocation offered"
+        + (" · 🍂 Off-Season (fall/winter/spring)" if channel == "Internship" else "") + "\n\n"
+        f"**Want to sort A–Z or by pay?** Use the full job board: {SITE_URL}\n\n"
+        "Each post shows pay, location and duration when the company lists them, plus a short summary. "
+        "`[CLOSED]` means the posting is no longer open. Reply inside a post to ask questions or say you applied.\n\n"
+        "Too many unread badges? Right-click 💼 CAREERS → **Mute Category**. You can still browse anytime."
+    )
 
 
 # ------------------------------------------------------------------------ discord
@@ -260,42 +378,92 @@ class Discord:
             req = urllib.request.Request(API + path, data=data, method=method, headers={
                 "Authorization": f"Bot {self.token}",
                 "Content-Type": "application/json",
-                "User-Agent": "DiscordBot (https://github.com, 1.0) nextgen-job-board",
+                "User-Agent": "DiscordBot (https://github.com/abayate/nextgen-job-board, 2.0)",
             })
             try:
                 with urllib.request.urlopen(req, timeout=30) as r:
-                    remaining = r.headers.get("X-RateLimit-Remaining")
-                    if remaining == "0":
+                    if r.headers.get("X-RateLimit-Remaining") == "0":
                         time.sleep(float(r.headers.get("X-RateLimit-Reset-After", "1")))
                     raw = r.read()
                     return json.loads(raw) if raw else None
             except urllib.error.HTTPError as e:
                 if e.code == 429:
-                    wait = float(json.loads(e.read() or b"{}").get("retry_after", 2))
-                    time.sleep(wait + 0.5)
+                    time.sleep(float(json.loads(e.read() or b"{}").get("retry_after", 2)) + 0.5)
                     continue
-                raise RuntimeError(f"{method} {path} -> {e.code}: {e.read().decode(errors='replace')}") from None
+                raise RuntimeError(f"{method} {path} -> {e.code}: {e.read().decode(errors='replace')[:300]}") from None
         raise RuntimeError(f"{method} {path}: still rate limited after retries")
 
     def ensure_tags(self, channel_id, wanted):
-        """Return {tag name: tag id}, creating any missing tags on the forum."""
+        """Make the forum's tags exactly `wanted`, in order (keeping ids of ones that exist)."""
         ch = self.call("GET", f"/channels/{channel_id}")
         if ch.get("type") != 15:
             sys.exit(f"Channel {channel_id} is not a forum channel.")
-        existing = ch.get("available_tags", [])
-        names = {t["name"] for t in existing}
-        missing = [n for n in wanted if n not in names]
-        if missing:
-            new = existing + [{"name": n, "emoji_name": TAGS[n], "moderated": True} for n in missing]
+        current = ch.get("available_tags", [])
+        existing = {t["name"]: t for t in current}
+        new = []
+        for n in wanted:
+            t = dict(existing.get(n) or {"name": n})
+            t.update({"emoji_name": TAGS[n], "emoji_id": None, "moderated": True})
+            new.append(t)
+        if [t["name"] for t in current] != wanted:
             ch = self.call("PATCH", f"/channels/{channel_id}", {"available_tags": new[:20]})
-            print(f"Created forum tags in {ch.get('name')}: {', '.join(missing)}")
-        return {t["name"]: t["id"] for t in ch.get("available_tags", [])}
+            print(f"Updated tags in #{ch.get('name')}")
+        return ch, {t["name"]: t["id"] for t in ch.get("available_tags", [])}
+
+    def bot_threads(self, guild_id, channel_ids, me):
+        """Every thread (open or archived) this bot started in the given channels."""
+        found = []
+        for t in self.call("GET", f"/guilds/{guild_id}/threads/active").get("threads", []):
+            if t.get("parent_id") in channel_ids and t.get("owner_id") == me:
+                found.append(t["id"])
+        for cid in channel_ids:
+            before = None
+            while True:
+                q = f"/channels/{cid}/threads/archived/public?limit=100" + (f"&before={before}" if before else "")
+                page = self.call("GET", q)
+                for t in page.get("threads", []):
+                    if t.get("owner_id") == me:
+                        found.append(t["id"])
+                if not page.get("has_more") or not page.get("threads"):
+                    break
+                before = page["threads"][-1]["thread_metadata"]["archive_timestamp"]
+        return list(dict.fromkeys(found))
+
+
+# --------------------------------------------------------------------------- site
+
+def site_row(x, info, thread_url):
+    info = info or {}
+    return {
+        "c": x["company_name"].strip(), "t": x["title"].strip(), "k": x["channel"],
+        "tier": x.get("tier"), "f": x.get("field"), "cy": x["cyber"],
+        "l": location_text(x, 2) or "", "nj": x["local"], "rm": x["remote"],
+        "d": int(x["date_posted"]), "u": x["url"], "logo": x.get("logo"),
+        "p": info.get("pay"), "ph": pay_per_hour(info.get("pay")), "du": info.get("duration"),
+        "r": info.get("relocation"), "s": info.get("summary"), "post": thread_url,
+        "off": x["offseason"],
+    }
+
+
+def write_site(listings, posted, guild_id):
+    rows = []
+    for x in listings.values():
+        if not (x.get("active") and is_us_job(x)):
+            continue
+        p = posted.get(x["id"]) or {}
+        url = f"https://discord.com/channels/{guild_id}/{p['thread']}" if guild_id and p.get("thread") else None
+        rows.append(site_row(x, p.get("info"), url))
+    rows.sort(key=lambda r: -r["d"])
+    SITE_DATA.parent.mkdir(exist_ok=True)
+    SITE_DATA.write_text(json.dumps({"updated": int(time.time()), "jobs": rows}, separators=(",", ":")))
+    print(f"Website: {len(rows)} open US jobs")
 
 
 # --------------------------------------------------------------------------- main
 
 def main():
     dry = os.environ.get("DRY_RUN") == "1"
+    reset = os.environ.get("RESET") in ("1", "true")
     token = os.environ.get("DISCORD_BOT_TOKEN")
     channels = {k: os.environ.get(v) for k, v in CHANNEL_ENV.items()}
     if not dry and not (token and channels["Internship"] and channels["New Grad"]):
@@ -303,11 +471,66 @@ def main():
 
     now = time.time()
     state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
+    dc = None if dry else Discord(token)
+    guild_id = state.get("guild")
+
+    tag_ids = {}
+    if not dry:
+        me = dc.call("GET", "/users/@me")["id"]
+        for kind, cid in channels.items():
+            if cid:
+                ch, tag_ids[kind] = dc.ensure_tags(cid, CHANNEL_TAGS[kind])
+                guild_id = ch.get("guild_id")
+        if reset:
+            ids = dc.bot_threads(guild_id, {c for c in channels.values() if c}, me)
+            print(f"RESET: deleting {len(ids)} bot posts")
+            for tid in ids:
+                try:
+                    dc.call("DELETE", f"/channels/{tid}")
+                except RuntimeError as e:
+                    print(f"Could not delete {tid}: {e}")
+                time.sleep(0.6)
+            state = {}
+
     first_run = "last_run" not in state
-    posted = state.get("posted", {})  # listing id -> {"thread": id, "ts": posted_at, "closed": bool}
+    posted = state.get("posted", {})  # listing id -> {"thread", "ts", "closed", "info"}
+    guides = state.get("guides", {})
+
+    def save(done=False):
+        """Write progress after every change so an interrupted run never double-posts."""
+        if dry:
+            return
+        last = int(now) if (done or not first_run) else state.get("last_run")
+        data = {"guild": guild_id, "guides": guides, "posted": posted}
+        if last:
+            data["last_run"] = last
+        STATE_FILE.write_text(json.dumps(data, separators=(",", ":")))
+
+    save()
+
+    # Pinned "start here" post in each channel.
+    for kind, cid in channels.items():
+        if dry or not cid or guides.get(kind):
+            continue
+        g = dc.call("POST", f"/channels/{cid}/threads", {
+            "name": "📌 Start here: how to use this board",
+            "message": {"content": guide_message(kind), "flags": SUPPRESS_NOTIFICATIONS,
+                        "allowed_mentions": {"parse": []},
+                        "components": [{"type": 1, "components": [
+                            {"type": 2, "style": 5, "label": "Open the full job board", "url": SITE_URL}]}]},
+        })
+        try:
+            dc.call("PATCH", f"/channels/{g['id']}", {"flags": PINNED, "locked": True})
+        except RuntimeError as e:
+            print(f"Could not pin guide in {kind}: {e}")
+        guides[kind] = g["id"]
+        save()
 
     listings = load_listings()
-    print(f"Loaded {len(listings)} listings")
+    yc = load_yc()
+    for x in listings.values():
+        classify(x, yc)
+    print(f"Loaded {len(listings)} listings, {len(yc)} YC companies")
 
     lookback = FIRST_RUN_LOOKBACK_DAYS if first_run else MAX_AGE_DAYS
     fresh = sorted(
@@ -320,55 +543,48 @@ def main():
         print(f"{len(fresh)} new listings; posting the newest {MAX_POSTS_PER_RUN}, the rest next run")
         fresh = fresh[-MAX_POSTS_PER_RUN:]
 
-    dc = None if dry else Discord(token)
-    tag_ids = {}  # channel kind -> {tag name: id}
-    if not dry:
-        for kind, cid in channels.items():
-            if cid:
-                tag_ids[kind] = dc.ensure_tags(cid, CHANNEL_TAGS[kind])
-
-    made, ai_budget = 0, AI_MAX_PER_RUN
+    made, ai_left = 0, (AI_MAX_PER_RUN if ai_provider() else 0)
     for x in fresh:
-        channel = channel_for(x)
-        if channel == "PhD" and not channels["PhD"]:
-            channel = x["kind"]  # no PhD channel configured: use the regular one
-        info, used = gather_info(x, ai_budget)
-        ai_budget -= used
-        tags = tags_for(x, channel)
-        name, content, embed = build_post(x, tags, info, channel)
+        channel = x["channel"] if (dry or channels.get(x["channel"])) else x["kind"]
+        info, used = gather_info(x, ai_left > 0)
+        if used:
+            ai_left -= 1
+            if ai_provider() == "gemini":
+                time.sleep(6.5)  # free tier allows ~10 requests a minute
+        tags = tags_for(x, channel, info.get("relocation"))
+        name, content, embed, components = build_post(x, tags, info, channel)
         if dry:
-            print(f"\n#{channel} [{', '.join(tags)}] {name}\n  " + " | ".join(f"{f['name']}: {f['value']}" for f in embed["fields"])
-                  + f"\n  {embed.get('description', '(no summary)')}")
+            print(f"\n#{channel} [{', '.join(tags)}] {name}\n  {content}\n  {embed['author']['name']}"
+                  f"\n  {embed.get('description', '(no summary)')}")
             continue
+        ids = tag_ids.get(channel, {})
         try:
-            ids = tag_ids.get(channel, {})
             thread = dc.call("POST", f"/channels/{channels[channel]}/threads", {
                 "name": name,
-                "auto_archive_duration": 4320,
+                "auto_archive_duration": 10080,
                 "applied_tags": [ids[t] for t in tags if t in ids],
-                "message": {"content": content, "embeds": [embed], "flags": SUPPRESS_NOTIFICATIONS,
-                            "allowed_mentions": {"parse": []}},
+                "message": {"content": content, "embeds": [embed], "components": components,
+                            "flags": SUPPRESS_NOTIFICATIONS, "allowed_mentions": {"parse": []}},
             })
         except RuntimeError as e:
             print(f"Failed to post {name}: {e}")
             continue
-        posted[x["id"]] = {"thread": thread["id"], "ts": int(now), "closed": False}
+        posted[x["id"]] = {"thread": thread["id"], "ts": int(now), "closed": False, "info": info}
+        save()
         made += 1
-        time.sleep(1.5)
+        time.sleep(1.2)
 
     # Mark posts whose listing has closed (or vanished) and lock them.
     closed = 0
     for lid, p in posted.items():
-        if p.get("closed") or not p.get("thread"):
+        if dry or p.get("closed") or not p.get("thread"):
             continue
         x = listings.get(lid)
         if x and x.get("active"):
             continue
-        if dry:
-            continue
         try:
             th = dc.call("GET", f"/channels/{p['thread']}")
-            new_name = ("[CLOSED] " + th["name"])[:100] if not th["name"].startswith("[CLOSED]") else th["name"]
+            new_name = th["name"] if th["name"].startswith("[CLOSED]") else ("[CLOSED] " + th["name"])[:100]
             dc.call("PATCH", f"/channels/{p['thread']}", {"name": new_name, "locked": True, "archived": True})
             closed += 1
         except RuntimeError as e:
@@ -376,15 +592,14 @@ def main():
         p["closed"] = True
         time.sleep(1)
 
-    # Forget old posts so the state file stays small. Only drop items that
-    # have also fallen outside the posting window, so they can't be re-posted.
     cutoff = now - max(TRACK_DAYS, MAX_AGE_DAYS + 1) * 86400
     posted = {k: v for k, v in posted.items() if v["ts"] > cutoff}
 
+    write_site(listings, posted, guild_id)
     if dry:
         print(f"DRY RUN: would post {len(fresh)} listings")
         return
-    STATE_FILE.write_text(json.dumps({"last_run": int(now), "posted": posted}, indent=0))
+    save(done=True)
     print(f"Posted {made}, closed {closed}, tracking {len(posted)}")
 
 
