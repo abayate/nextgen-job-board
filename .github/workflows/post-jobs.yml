@@ -2,7 +2,7 @@ name: Post jobs to Discord
 
 on:
   schedule:
-    - cron: "17 */4 * * *"   # every 4 hours
+    - cron: "*/15 * * * *"   # every 15 minutes, so new jobs show up soon after they drop
   workflow_dispatch:          # "Run workflow" button
     inputs:
       reset:
@@ -20,7 +20,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: post-jobs
+  group: job-board
   cancel-in-progress: false
 
 jobs:

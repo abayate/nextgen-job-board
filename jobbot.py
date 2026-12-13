@@ -353,7 +353,7 @@ GUIDE = {
 
 def guide_message(channel):
     return (
-        f"**This channel lists US {GUIDE[channel]}, posted automatically and silently every few hours.**\n\n"
+        f"**This channel lists US {GUIDE[channel]}, posted automatically and silently within about 15 minutes of going live.**\n\n"
         "**Filter with the tags at the top.** Pick more than one tag to combine them.\n"
         "👑 Mag 7 · 🏢 Big Tech · 🔐 Top Cyber · 📊 Big 4 · 🏛️ Gov / Defense · ⭐ Top YC startup · 🌱 YC startup\n"
         "🛡️ Cybersecurity · 💻 Software · 🤖 AI/ML/Data · 🔌 Hardware · 📈 Quant · 🧭 Product\n"
