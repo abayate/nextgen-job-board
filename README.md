@@ -19,6 +19,12 @@ Each Discord post shows:
 
 Each channel has a pinned, locked "📌 Start here" post that explains the tags and links to the website. When a job closes, its post is renamed `[CLOSED]` and locked.
 
+## Application tracker
+
+The website has a **My applications** tab. On any job, pick a status with "＋ Track" (Saved, Applied, Interviewing, Offer, Rejected). Clicking Apply also offers a one-click "✓ I applied." The tab lists everything you've marked, with the date you applied and your notes, and can export it to a spreadsheet (CSV).
+- It's stored only in your browser on that device. There's no login, and no one else can see it.
+- To move it to another device, use **Back up** on one and **Restore** on the other.
+
 ## Cyber only
 
 The board posts **cybersecurity roles only**. About 90% are security roles. The other ~10% are closely related IT and network roles (sysadmin, network engineering, IT support), and the bot caps those at 10%.

@@ -397,7 +397,7 @@ def guide_message(channel):
         " · 📋 GRC / Risk · 🔑 IAM · 🌐 Network / IT\n"
         "🗽 NJ / NYC · 🏠 Remote · 🧳 Relocation offered"
         + (" · 🍂 Off-Season (fall/winter/spring)" if channel == "Internship" else "") + "\n\n"
-        f"**Want to sort A–Z or by pay?** Use the full job board: {SITE_URL}\n\n"
+        f"**Want to sort A–Z or by pay, or track what you applied to?** Use the full job board: {SITE_URL}\n\n"
         "Each post shows pay, location and duration when the company lists them, plus a short summary. "
         "`[CLOSED]` means the posting is no longer open. Reply inside a post to ask questions or say you applied.\n\n"
         "Too many unread badges? Right-click 💼 CAREERS → **Mute Category**. You can still browse anytime."
@@ -473,7 +473,7 @@ class Discord:
 def site_row(x, info, thread_url):
     info = info or {}
     return {
-        "c": x["company_name"].strip(), "t": x["title"].strip(), "k": x["channel"],
+        "id": x["id"], "c": x["company_name"].strip(), "t": x["title"].strip(), "k": x["channel"],
         "tier": x.get("tier"), "f": x.get("field"), "cy": x["cyber"],
         "l": location_text(x, 2) or "", "nj": x["local"], "rm": x["remote"],
         "d": int(x["date_posted"]), "u": x["url"], "logo": x.get("logo"),

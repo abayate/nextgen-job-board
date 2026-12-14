@@ -67,6 +67,31 @@
   .disc { border: 1px solid var(--line); color: var(--ink); }
   .more { display: block; margin: 16px auto 40px; font: inherit; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px 22px; cursor: pointer; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  .tabs { display: flex; gap: 4px; }
+  .tab { font: inherit; font-size: 14px; color: #c7d2f0; background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 14px; cursor: pointer; }
+  .tab.on { color: #fff; border-bottom-color: #fff; font-weight: 600; }
+  .tab b { background: rgba(255,255,255,.18); border-radius: 999px; padding: 0 7px; margin-left: 6px; font-size: 12px; }
+  .track { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
+  .mark { font: inherit; font-size: 12px; border: 1px dashed var(--blue); color: var(--blue); background: none; border-radius: 8px; padding: 5px 8px; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { .mark { color: #9db4ff; border-color: #9db4ff; } }
+  .job.st-Saved { box-shadow: inset 4px 0 0 #64748b; }
+  .job.st-Applied { box-shadow: inset 4px 0 0 #2563eb; }
+  .job.st-Interviewing { box-shadow: inset 4px 0 0 #d97706; }
+  .job.st-Offer { box-shadow: inset 4px 0 0 #16a34a; }
+  .job.st-Rejected { box-shadow: inset 4px 0 0 #9ca3af; opacity: .75; }
+  .s-pill { font-size: 11px; font-weight: 600; border-radius: 6px; padding: 1px 7px; color: #fff; }
+  .s-Saved { background: #64748b; } .s-Applied { background: #2563eb; } .s-Interviewing { background: #d97706; }
+  .s-Offer { background: #16a34a; } .s-Rejected { background: #9ca3af; }
+  .tracker-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 10px; }
+  .tracker-top h2 { margin: 0; font-size: 18px; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tool { font: inherit; font-size: 13px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .privacy { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+  .trow { display: grid; grid-template-columns: 1fr auto; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin-bottom: 8px; }
+  .trow .when { font-size: 12px; color: var(--muted); }
+  .trow input.note { font: inherit; font-size: 13px; width: 100%; margin-top: 6px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .trow .side { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .gone { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
   footer { color: var(--muted); font-size: 12px; text-align: center; padding: 10px 0 40px; }
   footer a { color: inherit; }
   @media (max-width: 640px) {
@@ -88,6 +113,10 @@
       </div>
     </div>
     <div class="stats" id="stats"></div>
+    <nav class="tabs" aria-label="Views">
+      <button class="tab on" data-view="browse">Browse jobs</button>
+      <button class="tab" data-view="mine">My applications <b id="mine-count">0</b></button>
+    </nav>
   </div>
 </header>
 
@@ -112,7 +141,22 @@
   </div>
 </div>
 
-<main class="wrap">
+<section class="wrap" id="tracker" hidden>
+  <div class="tracker-top">
+    <h2>My applications</h2>
+    <div class="tools">
+      <button class="tool" id="export-csv">Export to spreadsheet (CSV)</button>
+      <button class="tool" id="backup">Back up</button>
+      <button class="tool" id="restore">Restore</button>
+      <input type="file" id="restore-file" accept="application/json" hidden>
+    </div>
+  </div>
+  <p class="privacy">Saved only in this browser on this device. Nobody else can see it, and there's no account. To move it to another device, use Back up here and Restore there.</p>
+  <div class="row" id="status-chips"></div>
+  <div id="tlist"></div>
+</section>
+
+<main class="wrap" id="browse">
   <div class="meta-line"><span id="count"></span><a href="#" id="clear" style="color:inherit">Clear filters</a></div>
   <div id="list"></div>
   <button class="more" id="more" hidden>Show more</button>
@@ -132,7 +176,30 @@ const FIELDS = ["General Cyber", "SOC / Blue Team", "Offensive / Red Team", "App
 const FLAGS = [
   ["nj", "NJ / NYC", j => j.nj], ["rm", "Remote", j => j.rm], ["r", "Relocation offered", j => j.r === "Offered"],
   ["p", "Pay listed", j => j.ph], ["off", "Off-season internships", j => j.off], ["post", "Posted in Discord", j => j.post],
+  ["new", "Hide ones I'm tracking", j => !TRACK[keyOf(j)]],
 ];
+const STATUSES = ["Saved", "Applied", "Interviewing", "Offer", "Rejected"];
+const STORE = "ngc-tracker-v1";
+let TRACK = {};
+try { TRACK = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch { TRACK = {}; }
+const keyOf = j => j.id || j.u;
+const saveTrack = () => { localStorage.setItem(STORE, JSON.stringify(TRACK)); $("mine-count").textContent = Object.keys(TRACK).length; };
+function setStatus(j, status) {
+  const k = keyOf(j);
+  if (!status) { delete TRACK[k]; saveTrack(); return; }
+  const prev = TRACK[k] || {};
+  TRACK[k] = { ...prev, s: status, up: Date.now(), c: j.c, t: j.t, u: j.u, l: j.l, k: j.k, post: j.post || prev.post || null,
+               at: prev.at || (status !== "Saved" ? Date.now() : null), note: prev.note || "" };
+  saveTrack();
+}
+function statusSelect(j, onChange, emptyLabel = "＋ Track") {
+  const sel = el("select", "track"); sel.setAttribute("aria-label", "Application status for " + j.c + " " + j.t);
+  [["", emptyLabel], ...STATUSES.map(s => [s, s])].forEach(([v, label]) => { const o = el("option", null, label); o.value = v; sel.append(o); });
+  sel.value = (TRACK[keyOf(j)] || {}).s || "";
+  sel.onchange = () => { setStatus(j, sel.value); onChange && onChange(); };
+  return sel;
+}
+const fmtDate = ms => ms ? new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 const PAGE = 150;
 const state = { q: "", kind: "", sort: "new", tiers: new Set(), fields: new Set(), flags: new Set(), shown: PAGE };
 let JOBS = [];
@@ -196,9 +263,16 @@ function card(j) {
   if (j.s) { const d = el("details"); d.append(el("summary", null, "What you'd do"), el("div", null, j.s)); mid.append(d); }
   const act = el("div", "actions");
   const apply = el("a", "btn apply", "Apply"); apply.href = safeUrl(j.u) || "#"; apply.target = "_blank"; apply.rel = "noopener";
+  const paint = () => { row.className = "job" + (TRACK[keyOf(j)] ? " st-" + TRACK[keyOf(j)].s : ""); };
+  const sel = statusSelect(j, () => { paint(); mark.hidden = true; });
+  const mark = el("button", "mark", "✓ I applied"); mark.hidden = true;
+  mark.onclick = () => { setStatus(j, "Applied"); sel.value = "Applied"; mark.hidden = true; paint(); };
+  apply.addEventListener("click", () => { const st = (TRACK[keyOf(j)] || {}).s; if (!st || st === "Saved") mark.hidden = false; });
   act.append(apply);
   if (safeUrl(j.post)) { const d = el("a", "btn disc", "Discord"); d.href = j.post; d.target = "_blank"; d.rel = "noopener"; act.append(d); }
+  act.append(sel, mark);
   row.append(logo, mid, act);
+  paint();
   return row;
 }
 
@@ -230,6 +304,74 @@ function render() {
   const p = new URLSearchParams(); if (state.q) p.set("q", state.q); if (state.kind) p.set("type", state.kind);
   history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
 }
+
+const tstate = { status: "" };
+function renderTracker() {
+  const byKey = Object.fromEntries(JOBS.map(j => [keyOf(j), j]));
+  const items = Object.entries(TRACK).map(([k, v]) => ({ key: k, ...v, live: byKey[k] }));
+  const chips = $("status-chips"); chips.textContent = "";
+  [["", "All"], ...STATUSES.map(s => [s, s])].forEach(([v, label]) => {
+    const n = v ? items.filter(i => i.s === v).length : items.length;
+    const b = el("button", "chip" + (tstate.status === v ? " on" : ""), label); b.append(el("i", null, n));
+    b.onclick = () => { tstate.status = v; renderTracker(); }; chips.append(b);
+  });
+  const list = items.filter(i => !tstate.status || i.s === tstate.status).sort((a, b) => (b.up || 0) - (a.up || 0));
+  const box = $("tlist"); box.textContent = "";
+  if (!items.length) { box.append(el("div", "empty", "Nothing tracked yet. On Browse jobs, use “＋ Track” on a job, or click Apply and then “✓ I applied”.")); return; }
+  if (!list.length) { box.append(el("div", "empty", "No applications with this status.")); return; }
+  list.forEach(i => {
+    const r = el("div", "trow");
+    const left = el("div");
+    const co = el("div", "co"); co.append(el("b", null, i.c), el("span", "s-pill s-" + i.s, i.s));
+    if (!i.live) co.append(el("span", "gone", "no longer listed"));
+    left.append(co, el("div", "title", i.t));
+    left.append(el("div", "when", [i.l, i.at ? "Applied " + fmtDate(i.at) : "", "Updated " + fmtDate(i.up)].filter(Boolean).join(" · ")));
+    const note = el("input", "note"); note.placeholder = "Notes: recruiter name, interview date, referral…"; note.value = i.note || "";
+    note.onchange = () => { TRACK[i.key].note = note.value; saveTrack(); };
+    left.append(note);
+    const side = el("div", "side");
+    const j = i.live || { id: i.key, c: i.c, t: i.t, u: i.u, l: i.l, k: i.k, post: i.post };
+    side.append(statusSelect(j, renderTracker, "Remove from tracker"));
+    if (safeUrl(i.u)) { const a = el("a", "btn apply", "Open posting"); a.href = i.u; a.target = "_blank"; a.rel = "noopener"; side.append(a); }
+    r.append(left, side); box.append(r);
+  });
+}
+
+function download(name, text, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("export-csv").onclick = () => {
+  const q = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+  const rows = [["Company", "Role", "Status", "Applied", "Updated", "Location", "Type", "Notes", "Link"]];
+  Object.values(TRACK).forEach(i => rows.push([i.c, i.t, i.s, fmtDate(i.at), fmtDate(i.up), i.l, i.k, i.note, i.u]));
+  download("my-applications.csv", "\ufeff" + rows.map(r => r.map(q).join(",")).join("\r\n"), "text/csv");
+};
+$("backup").onclick = () => download("nextgen-applications-backup.json", JSON.stringify(TRACK, null, 1), "application/json");
+$("restore").onclick = () => $("restore-file").click();
+$("restore-file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => {
+    const data = JSON.parse(t);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("bad file");
+    let added = 0;
+    for (const [k, v] of Object.entries(data)) {
+      if (!v || !STATUSES.includes(v.s)) continue;
+      if (!TRACK[k] || (v.up || 0) > (TRACK[k].up || 0)) { TRACK[k] = v; added++; }
+    }
+    saveTrack(); renderTracker(); alert("Restored " + added + " applications.");
+  }).catch(() => alert("That file isn't a NextGen applications backup."));
+  e.target.value = "";
+};
+
+function show(view) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.view === view));
+  $("browse").hidden = view !== "browse"; document.querySelector(".controls").hidden = view !== "browse";
+  $("tracker").hidden = view !== "mine";
+  if (view === "mine") renderTracker(); else render();
+  history.replaceState(null, "", view === "mine" ? "#mine" : location.pathname + location.search);
+}
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => show(t.dataset.view));
 
 function stats() {
   const s = $("stats");
@@ -264,7 +406,8 @@ fetch("jobs.json", { cache: "no-cache" }).then(r => r.json()).then(data => {
   const p = new URLSearchParams(location.search);
   if (p.get("q")) { state.q = p.get("q").toLowerCase(); $("q").value = p.get("q"); }
   if (p.get("type")) { state.kind = p.get("type"); document.querySelectorAll("#kind button").forEach(b => b.classList.toggle("on", b.dataset.v === state.kind)); }
-  render();
+  saveTrack();
+  if (location.hash === "#mine") show("mine"); else render();
 }).catch(() => { $("list").append(el("div", "empty", "Couldn't load the job list. Refresh to try again.")); });
 
 let timer;
