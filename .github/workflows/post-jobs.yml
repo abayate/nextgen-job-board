@@ -88,6 +88,6 @@ jobs:
           sleep 840
           # Only one chain: skip if another run is already waiting or running.
           others=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow post-jobs.yml --limit 20 \
-            --json databaseId,status -q "[.[] | select(.databaseId != ${{ github.run_id }}) | select(.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\")] | length")
+            --json databaseId,status,createdAt -q "[.[] | select(.databaseId != ${{ github.run_id }}) | select((.createdAt | fromdateiso8601) > (now - 3600)) | select(.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\")] | length")
           if [ "$others" -gt 0 ]; then echo "Another run is already lined up; not starting one."; exit 0; fi
           gh workflow run post-jobs.yml --repo "$GITHUB_REPOSITORY" --ref main
