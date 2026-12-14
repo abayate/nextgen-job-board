@@ -10,6 +10,7 @@ import concurrent.futures as cf
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0 (nextgen-job-board-bot)", "Accept": "application/json",
@@ -132,8 +133,13 @@ def _ashby(token, company):
 def _workday(host, tenant, site, company):
     out, seen, now = [], set(), time.time()
     for q in WORKDAY_SEARCHES:
-        d = _get(f"https://{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs",
-                 {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q})
+        try:
+            d = _get(f"https://{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs",
+                     {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q})
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and out:
+                break  # rate limited: keep what we have
+            raise
         for j in d.get("jobPostings", []):
             path = j.get("externalPath")
             if not path or path in seen:
@@ -154,6 +160,18 @@ def _mark(jobs):
     return jobs
 
 
+def _workday_all():
+    """Workday boards one at a time; a rate-limited board is skipped, not fatal."""
+    out = []
+    for w in WORKDAY:
+        try:
+            out += _workday(*w)
+        except Exception as e:  # noqa: BLE001
+            print(f"Board skipped this run ({w[3]}): {e}")
+        time.sleep(2)
+    return out
+
+
 def load_company_boards(is_us_location):
     """All early-career US roles from the company boards above."""
     jobs = []
@@ -162,7 +180,7 @@ def load_company_boards(is_us_location):
              + [(lambda t, c: _mark(_ashby(t, c)), t, c) for t, c in ASHBY.items()])
     with cf.ThreadPoolExecutor(12) as ex:
         futs = {ex.submit(fn, t, c): c for fn, t, c in tasks}
-        futs[ex.submit(lambda: [j for w in WORKDAY for j in _workday(*w)])] = "Workday boards"
+        futs[ex.submit(_workday_all)] = "Workday boards"
         for f in cf.as_completed(futs):
             try:
                 jobs += f.result()
